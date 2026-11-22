@@ -32,33 +32,32 @@ const RESULT_STDERR_MAX_LINES = 20;
 
 export const BG_START_TOOL_DESCRIPTION =
   "Start a long-running shell command as a background terminal (executed via the platform shell — sh -c on POSIX, cmd.exe /d /s /c on Windows). " +
-  "Returns launch acceptance, not process completion: this returns immediately with an id, and a message with the final output is submitted when the process exits. A host-controlled wake policy leaves idle results for the next host turn. " +
+  "Returns launch acceptance, not process completion: this returns immediately with an id. A message with the final output is submitted when the process exits, unless bg_status already returned that pending result; a host-controlled wake policy leaves idle results for the next host turn. " +
   "The process receives NO stdin (immediate EOF) and there is no way to send input later — interactive commands will not work; use bg_kill to stop a stuck one. " +
   `Terminals are session-scoped: shutdown or reload requests termination and reports incomplete cleanup. Output shown to you is tail-truncated (stdout ${formatSize(STATUS_STDOUT_MAX)}, stderr ${formatSize(STATUS_STDERR_MAX)}); /ps shows the retained memory tail. Full captures, when available, are session-scoped files removed at shutdown; pruning terminal records leaves those files until shutdown. ` +
   `Max ${MAX_RUNNING} background terminals can run at once.`;
 
 export const BG_START_PROMPT_SNIPPET =
-  "Run a long-lived shell command in the background (dev servers, builds, watchers); output is captured and you're notified on exit";
+  "Run a long-lived shell command in the background (dev servers, builds, watchers); output is captured and reported on exit";
 
 export const BG_START_PROMPT_GUIDELINES = [
   "Use bg_start for commands expected to run long or indefinitely (servers, watch modes, long builds, checkpoint reviews); use the regular bash tool for quick commands.",
-  "bg_start processes receive no stdin — never start a command that requires interactive input.",
-  "After bg_start, keep working. Use bg_status only when you need current output before continuing.",
+  "After bg_start, keep working. When the next step needs a finite job's result, call bg_status with wait instead of polling; otherwise use bg_status only when you need current output.",
   "If you started background work in this session, use bg_list before finalizing to verify task-critical terminals settled, and bg_status only for results you still need.",
 ];
 
 export const BG_START_PARAMETER_DESCRIPTIONS = {
-  command:
-    "Shell command line to run in the background (sh -c on POSIX, cmd.exe /d /s /c on Windows). It receives no stdin (EOF immediately); interactive commands will not work.",
+  command: "Shell command line to run in the background",
   title: "Short human-readable name shown in listings and the UI",
   workingDir: "Working directory (default: current working directory)",
 };
 
 export const BG_STATUS_TOOL_DESCRIPTION =
-  "Peek at a background terminal's status and current output (tail-truncated) without blocking. If the terminal already exited, this returns its final state.";
+  "Show a background terminal's status and current output (tail-truncated). It returns immediately unless wait is set. A settled result returned here replaces the pending exit message.";
 
 export const BG_STATUS_PARAMETER_DESCRIPTIONS = {
   id: 'Terminal id, e.g. "bt-1"',
+  wait: "Block until the terminal settles or this call is aborted; aborting does not stop the terminal.",
 };
 
 export const BG_LIST_TOOL_DESCRIPTION =
@@ -74,8 +73,8 @@ export const BG_KILL_PARAMETER_DESCRIPTIONS = {
 export function buildStartResult(snap: TerminalSnapshot) {
   return (
     `Started background terminal ${snap.id} "${snap.title}" (pid ${snap.pid ?? "?"}, ${snap.cwd}).\n` +
-    `It runs in the background with no stdin. You'll get a message when it exits, ` +
-    `or use bg_status(id: "${snap.id}") to peek, bg_kill to stop it, bg_list to see all.`
+    `Use bg_status(id: "${snap.id}") to peek or, for a finite job, wait: true for its result; ` +
+    `bg_kill to stop it, bg_list to see all.`
   );
 }
 

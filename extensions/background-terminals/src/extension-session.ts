@@ -106,7 +106,7 @@ export class BackgroundTerminalSession {
     return !this.closing && this.recordLifecycleSnapshot(snapshot, "started");
   }
 
-  holdKillResults(ids: ReadonlyArray<string>) {
+  holdResults(ids: ReadonlyArray<string>) {
     return this.resultDelivery.hold(ids, () => {
       if (!this.closing && this.sessionContext?.isIdle())
         this.flushResults(true);

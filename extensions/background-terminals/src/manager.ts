@@ -8,7 +8,11 @@ import {
   disposeTerminals,
   killTerminals,
 } from "./manager-operations.ts";
-import { createManagerState, terminalStatus } from "./manager-state.ts";
+import {
+  createManagerState,
+  terminalStatus,
+  waitForTerminal,
+} from "./manager-state.ts";
 import { startTerminal } from "./manager-start.ts";
 
 export * from "./manager-contract.ts";
@@ -23,6 +27,7 @@ const makeManager = Effect.gen(function* () {
   return TerminalManager.of({
     start: (options) => startTerminal(state, options),
     status: (id) => terminalStatus(state, id),
+    wait: (id) => waitForTerminal(state, id),
     kill: (ids) => killTerminals(state, ids),
     list: Effect.sync(() =>
       [...state.entries.values()].map((entry) => entry.snapshot),

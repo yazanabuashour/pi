@@ -28,7 +28,7 @@ answers can send content to other services. Preferences are not security control
 | Entry point | Purpose |
 | --- | --- |
 | `bg_start` | Start a shell command without stdin; return a terminal ID before execution completes. |
-| `bg_status` / `bg_list` | Inspect one terminal or list running and settled terminals. |
+| `bg_status` / `bg_list` | Inspect one terminal, or with `wait: true` block until it settles; list running and settled terminals. |
 | `bg_kill` | Request termination and report observed settlement or incomplete cleanup. |
 
 ### Structured background results
@@ -80,7 +80,8 @@ policy extends no resource lifetime.
 
 ### Cancellation and shutdown
 
-Explicit cancellation requests a stop; it does not prove execution stopped.
+`bg_kill` requests a stop; it does not prove execution stopped. Aborting a
+`bg_status` wait ends only the wait.
 Terminals retain observed exit codes or signals; process-group signalling does
 not prove every descendant exited.
 

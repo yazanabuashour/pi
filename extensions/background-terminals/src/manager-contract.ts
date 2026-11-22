@@ -108,6 +108,8 @@ export interface TerminalManagerService {
     options: StartOptions,
   ): Effect.Effect<TerminalSnapshot, SpawnError | ConcurrencyLimitError>;
   status(id: string): Effect.Effect<TerminalSnapshot, UnknownTerminalError>;
+  /** Completes when the terminal settles: exit observed, or cleanup gave up. */
+  wait(id: string): Effect.Effect<TerminalSnapshot, UnknownTerminalError>;
   kill(ids: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<KillResult>>;
   readonly list: Effect.Effect<ReadonlyArray<TerminalSnapshot>>;
   readonly disposeAll: Effect.Effect<void>;

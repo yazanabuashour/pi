@@ -214,6 +214,16 @@ export function scheduleExitCleanup(state: ManagerState, entry: Entry) {
   );
 }
 
+export function waitForTerminal(state: ManagerState, id: string) {
+  return Effect.suspend(() => {
+    const entry = state.entries.get(id);
+
+    if (!entry) return terminalStatus(state, id);
+
+    return Deferred.await(entry.settled).pipe(Effect.as(entry.snapshot));
+  });
+}
+
 export function terminalStatus(state: ManagerState, id: string) {
   return Effect.suspend(
     (): Effect.Effect<TerminalSnapshot, UnknownTerminalError> => {

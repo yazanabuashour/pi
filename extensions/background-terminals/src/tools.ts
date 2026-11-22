@@ -120,10 +120,13 @@ function registerStatus(pi: ExtensionAPI, session: BackgroundTerminalSession) {
     outputSchema: TerminalStatusOutputSchema,
     parameters: Type.Object({
       id: Type.String({ description: BG_STATUS_PARAMETER_DESCRIPTIONS.id }),
+      wait: Type.Optional(
+        Type.Boolean({ description: BG_STATUS_PARAMETER_DESCRIPTIONS.wait }),
+      ),
     }),
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, signal) {
       const manager = await session.getManager();
-      const snapshot = manager.view.get(params.id);
+      let snapshot = manager.view.get(params.id);
 
       if (!snapshot) {
         const known = manager.view.list().map((entry) => entry.id);
@@ -132,7 +135,27 @@ function registerStatus(pi: ExtensionAPI, session: BackgroundTerminalSession) {
         );
       }
 
-      if (snapshot.status !== "running") session.consume([snapshot.id]);
+      const release = params.wait
+        ? session.holdResults([snapshot.id])
+        : undefined;
+
+      try {
+        if (params.wait) {
+          snapshot = await runTool(
+            session.getRuntime(),
+            manager.wait(snapshot.id),
+            {
+              signal,
+              interruptMessage: "Wait aborted; the terminal was not stopped.",
+            },
+          );
+        }
+
+        if (params.wait || snapshot.status !== "running")
+          session.consume([snapshot.id]);
+      } finally {
+        release?.();
+      }
 
       const details = session.details(snapshot, "snapshot");
 
@@ -204,7 +227,7 @@ function registerKill(pi: ExtensionAPI, session: BackgroundTerminalSession) {
         );
       }
 
-      const release = session.holdKillResults(ids);
+      const release = session.holdResults(ids);
 
       try {
         const report = await runTool(session.getRuntime(), manager.kill(ids), {
