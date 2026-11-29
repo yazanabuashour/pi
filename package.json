@@ -49,7 +49,7 @@
     "@yazanabuashour/oxlint-config": "file:tools/typescript-lint-policy",
     "oxfmt": "0.78.0",
     "oxlint": "1.94.0",
-    "oxlint-tsgolint": "7.0.2007",
+    "oxlint-tsgolint": "7.0.2008",
     "typebox": "1.4.7",
     "typescript": "7.0.2",
     "undici-types": "8.12.4",
