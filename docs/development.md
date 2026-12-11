@@ -25,21 +25,20 @@ and cleanup. Record evidence that work settled.
 
 ### Development policies
 
-Both policies use producer-exported, content-addressed snapshots under `tools/`.
-Neither ships in the installed package:
+Both policies are pinned by full commit archive URL in `devDependencies`:
 
-- `tsconfig.json` extends `tools/typescript-config-policy/node-ts-source.json` from
+- `tsconfig.json` extends `@yazanabuashour/tsconfig/node-ts-source.json` from
   [typescript-config-policy](https://github.com/yazanabuashour/typescript-config-policy),
   adding local target, library, types, and source paths.
 - `oxlint.config.ts` extends the default and `effectConfig` exports from
   `@yazanabuashour/oxlint-config`
-  ([typescript-lint-policy](https://github.com/yazanabuashour/typescript-lint-policy)),
-  installed from its local snapshot through `package-lock.json`. It exempts
-  `extensions/shared/host-runtime.ts` from `project/no-global-process-runtime`.
+  ([typescript-lint-policy](https://github.com/yazanabuashour/typescript-lint-policy)).
+  It exempts `extensions/shared/host-runtime.ts` from
+  `project/no-global-process-runtime`.
 
-Update a policy through its producer's snapshot exporter, replace the local
-snapshot, regenerate the lock with npm, and run the project gates. Do not edit
-vendored policy content.
+To update a policy, change its pinned commit archive URL in `package.json`,
+match the exact Oxlint peer versions from `typescript-lint-policy`, regenerate
+`package-lock.json` with npm, and run the project gates.
 
 `--legacy-peer-deps` skips peer installation, so declare Vite for Vitest and the
 MCP SDK for GenAI's Node declarations as explicit development dependencies.

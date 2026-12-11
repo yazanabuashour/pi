@@ -12,6 +12,7 @@ export function footerFixtureArgs(): FooterArgs {
     // SAFETY: The footer only calls requestRender on the TUI.
     { requestRender() {} } as FooterArgs[0],
     // SAFETY: The footer only calls fg on the theme.
+    // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
     { fg: (_color, text) => text } as FooterArgs[1],
     {
       getExtensionStatuses: () => new Map(),
