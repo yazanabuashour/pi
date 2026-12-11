@@ -58,11 +58,11 @@ while IFS=$'\t' read -r path version development; do
     }
     continue
   fi
-  jq -e --arg version "$version" '.version == $version' \
-    "$package/$path/package.json" >/dev/null || {
+  if ! jq -e --arg version "$version" '.version == $version' \
+    "$package/$path/package.json" >/dev/null; then
     printf 'Installed dependency %s does not match locked version %s.\n' "$path" "$version" >&2
     exit 1
-  }
+  fi
 done <<<"$installed_records"
 printf 'Installed production dependency versions and npm integrity records match the source lock.\n'
 
@@ -119,18 +119,18 @@ run_probe() {
   local events="$receipts/$label.events.jsonl" stderr="$receipts/$label.stderr"
   local hooks="$receipts/$label.hooks.jsonl"
   : >"$hooks"
-  (cd "$temporary/home" &&
+  if ! (cd "$temporary/home" &&
     "${probe_env[@]}" DOTFILES_PI_PROBE_EVENTS="$hooks" \
       DOTFILES_PI_PROBE_PROVIDER_EVENTS="$receipts/$label.provider.jsonl" \
       DOTFILES_PI_PROBE_MISSING_TOOL="$missing" \
       PI_AUTOMATION_TELEMETRY_PATH="$1" PI_AUTOMATION_NAME=package-probe \
       PI_AUTOMATION_RUN_ID=offline \
       node "$ROOT/runtime-probes/package-probe-client.ts" "$pi" "$label" "$telemetry_extension" \
-      </dev/null >"$events" 2>"$stderr") || {
+      </dev/null >"$events" 2>"$stderr"); then
     printf 'Package integration process failed. Synthetic diagnostics:\n' >&2
     cat "$stderr" "$events" >&2
     return 1
-  }
+  fi
   if [[ $missing == 1 ]]; then
     jq -s -e '
       any(.[]; .type == "message_end" and .message.role == "assistant"

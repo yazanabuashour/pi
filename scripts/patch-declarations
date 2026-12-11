@@ -10,11 +10,11 @@ for spec in '@earendil-works/pi-ai@1.5.2' '@earendil-works/pi-coding-agent@1.5.2
   '@google/genai@2.21.0' '@modelcontextprotocol/sdk@1.32.2'; do
   package="${spec%@*}"
   version="${spec##*@}"
-  jq -e --arg expected "$version" '.version == $expected' \
-    "node_modules/$package/package.json" >/dev/null || {
+  if ! jq -e --arg expected "$version" '.version == $expected' \
+    "node_modules/$package/package.json" >/dev/null; then
     printf 'Reassess declaration patches for changed dependency: %s\n' "$package" >&2
     exit 1
-  }
+  fi
 done
 
 patches=(patches/*.patch)
