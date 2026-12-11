@@ -45,7 +45,7 @@
     "@effect/vitest": "4.1.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@oxlint/plugins": "1.96.0",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@yazanabuashour/oxlint-config": "https://github.com/yazanabuashour/typescript-lint-policy/archive/f502c08781fbdf6e01be48efd8bff37530db5bd9.tar.gz",
     "@yazanabuashour/tsconfig": "https://github.com/yazanabuashour/typescript-config-policy/archive/62578c2ad1f03c963ed772b1e8e63061c1475b6f.tar.gz",
     "oxfmt": "0.81.0",
