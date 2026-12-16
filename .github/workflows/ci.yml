@@ -46,14 +46,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=1.5.2
+          version=1.8.0
           destination="$RUNNER_TEMP/native-pi"
           mkdir -p "$destination"
           curl --fail --silent --show-error --location \
             "https://github.com/earendil-works/pi/releases/download/v$version/pi-linux-x64.tar.gz" \
             --output "$destination/pi-linux-x64.tar.gz"
           printf '%s  %s\n' \
-            811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5 \
+            acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0 \
             "$destination/pi-linux-x64.tar.gz" | sha256sum --check -
           tar -xzf "$destination/pi-linux-x64.tar.gz" -C "$destination"
           test "$("$destination/pi/pi" --version)" = "$version"
