@@ -1,9 +1,0 @@
-{
-  "name": "pi-integration-dependencies",
-  "private": true,
-  "version": "1.0.0",
-  "dependencies": {
-    "agent-browser": "0.43.0",
-    "pi-web-access": "0.47.0"
-  }
-}

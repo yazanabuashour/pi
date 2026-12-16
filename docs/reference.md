@@ -7,21 +7,12 @@ Installation leaves these settings and files unchanged:
 | Owner | Configuration |
 | --- | --- |
 | Pi | `~/.pi/agent/settings.json`: provider, model, thinking level, interface, and package settings |
-| pi-web-access | `~/.pi/web-search.json`: search routing, summary and page-answer models, and network policy |
+| Host (e.g., Omarchy) | Built-in Pi UI, theme, and web extensions |
 | User or employer | `AGENTS.md`, approved tools, proxies, and browser profiles |
 | Applications | Credentials, sessions, project trust, cookies, caches, and generated state |
 
 `PI_CODING_AGENT_DIR` relocates Pi's agent files, not the installer's HOME-relative
-package directory. The web extension owns its configuration paths.
-
-## Models
-
-Use host orchestration: T3 Code's task tools or Herdr's agent/pane CLI. This
-package runs shell jobs, not a second agent or workflow runner.
-
-Search is independent of the coding provider: Copilot authentication does not
-provide Codex-backed OpenAI search. Search, hosted extraction, summaries, and page
-answers can send content to other services. Preferences are not security controls.
+package directory.
 
 ## Session tools
 
@@ -101,40 +92,11 @@ session's temporary log directory. Background jobs have no age timeout.
 `/ps` shows retained output tails. Reported log paths hold captured output while
 available; capture limits or write failures can prevent complete logs.
 
-## Interface commands
+## Interface command
 
 | Entry point | Purpose |
 | --- | --- |
 | `/ps` | Inspect background terminals and their retained output; interactive sessions offer a picker. |
-| `/lg` | Browse changed files and diffs in the interactive terminal interface. |
-| `/pr` | Refresh Git and pull request information; pull request lookup uses `gh` and its authentication. |
-| `/copy-all` | Copy the current branch's user and assistant messages to the clipboard, excluding tool output and reasoning. |
-
-The interactive terminal's custom footer shows directory, Git status, model,
-thinking level, context usage, and estimated cost. Automatic Git refresh and model
-metrics run only in terminal sessions; `/pr` still refreshes on demand in other
-modes. Cost comes from Pi's assistant-message estimates on the current branch,
-not subscription billing; it excludes delegated work and summaries. The package
-also supplies the `tokyo-night` theme.
-
-## Automation telemetry
-
-The package ships `runtime-probes/automation-telemetry.ts` without loading it.
-Automation callers pass `--extension` with its installed path and set
-`PI_AUTOMATION_TELEMETRY_PATH`. `PI_AUTOMATION_NAME` and `PI_AUTOMATION_RUN_ID`
-identify the caller and run.
-
-The `pi-automation-telemetry/v2` stream records lifecycle events, tool durations,
-concurrency, errors, and a shutdown summary—not arguments, results, inferred query
-counts, or rate limits. Counts include nested calls; `summedToolDurationMs` sums
-completed call durations, including overlapping and nested calls, not wall time.
-`settled` describes the latest agent run; each new session resets all counters.
-Provider coverage is not measured. Missing reasoning metadata stays unknown.
-
-Writes reach the operating-system cache without per-event disk synchronization;
-a crash or power loss can leave incomplete diagnostics. File failures warn without
-stopping valid work. Callers verify native process exit, lifecycle events, and
-business results independently of telemetry.
 
 See the [development guide](development.md) for source-check policies and
 declaration repairs.

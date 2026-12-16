@@ -66,12 +66,8 @@ jobs:
           stage="$RUNNER_TEMP/pi-integration-home"
           npm_cache="$(npm config get cache)"
           HOME="$stage" npm_config_cache="$npm_cache" npm run install:local
-          npm ci --prefix runtime-probes/integration-deps \
-            --ignore-scripts --omit=dev --legacy-peer-deps --no-audit --no-fund
           npm run test:integration -- "$RUNNER_TEMP/native-pi/pi/pi" \
             "$stage/.local/share/dotfiles-pi-package/current/node_modules/yazan-pi-setup" \
-            "$PWD/runtime-probes/integration-deps/node_modules/pi-web-access" \
-            "$PWD/runtime-probes/integration-deps/node_modules/agent-browser" \
             "$RUNNER_TEMP/pi-integration-receipts" \
             >"$RUNNER_TEMP/pi-integration.log" 2>&1 || {
               echo "Installed package integration failed. Reproduce with docs/development.md." >&2

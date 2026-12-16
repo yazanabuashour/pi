@@ -1,6 +1,6 @@
 # pi
 
-Own Pi extensions, Pi-specific skills, themes, and delivery. Instructions, skills,
+Own Pi extensions, Pi-specific skills, and delivery. Instructions, skills,
 and helpers usable from any harness belong in
 [agents](https://github.com/yazanabuashour/agents), even if they call Pi.
 Do not manage user settings, models, credentials, sessions, trust, browser

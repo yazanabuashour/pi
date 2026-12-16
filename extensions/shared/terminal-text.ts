@@ -18,27 +18,18 @@ const CONTROL_PATTERN = new RegExp(
   "g",
 );
 
-/** Strip terminal controls while retaining newlines and tabs. */
-export function sanitizeTerminalText(text: string) {
+/** Strip terminal controls while retaining newlines and expanding tabs. */
+export function sanitizeText(text: string) {
   // Strip complete OSC strings first so their payload cannot become visible.
   return text
     .replace(OSC_PATTERN, "")
     .replace(CSI_PATTERN, "")
     .replace(ESCAPE_PATTERN, "")
-    .replace(CONTROL_PATTERN, "");
-}
-
-/** Expand tabs so terminal tab stops cannot exceed the renderer's declared width. */
-export function sanitizeText(text: string) {
-  return sanitizeTerminalText(text).replaceAll("\t", "  ");
+    .replace(CONTROL_PATTERN, "")
+    .replaceAll("\t", "  ");
 }
 
 /** Sanitize fixed-height metadata before applying trusted theme styling. */
 export function sanitizeOneLine(text: string) {
   return sanitizeText(text).replace(/\s+/g, " ");
-}
-
-/** Drop all terminal controls from fixed-height dashboard labels. */
-export function sanitizeTerminalLabel(text: string) {
-  return sanitizeTerminalText(text).replace(/[\t\n]/g, "");
 }

@@ -40,8 +40,8 @@ To update a policy, change its pinned commit archive URL in `package.json`,
 match the exact Oxlint peer versions from `typescript-lint-policy`, regenerate
 `package-lock.json` with npm, and run the project gates.
 
-`--legacy-peer-deps` skips peer installation, so declare Vite for Vitest and the
-MCP SDK for GenAI's Node declarations as explicit development dependencies.
+`--legacy-peer-deps` skips peer installation, so declare the MCP SDK for
+GenAI's Node declarations as an explicit development dependency.
 
 ### Maintain declaration repairs
 
@@ -71,25 +71,11 @@ that requires an invalid `.d.ts` file to fail compilation. Keep `skipLibCheck`
 false; do not hide failures with browser globals or diagnostic suppressions.
 Native Pi supplies runtime SDKs; development dependencies serve source checks only.
 
-## Update upstream dependencies
-
-```bash
-npm run update:extensions
-```
-
-This resolves the CI web and browser packages from the public npm registry under
-the repository's release-age policy. It does not read or update a Pi installation.
-Resolution and audit must pass before the command replaces the manifest and lock
-under `runtime-probes/integration-deps`. Run the source and integration gates
-before committing both files. To update your own extensions, use Pi separately.
-
 ## Test the installed candidate
 
-For packaging, loader, process-lifecycle, or dependency-snapshot changes, run this
-gate before updating your working installation. Use native Pi and the locked CI
-dependencies. To check other installed versions, substitute their package paths.
-If version-manager shims depend on HOME, put the actual Node/npm executables first
-on PATH.
+For packaging, loader, or process-lifecycle changes, run this gate before
+updating your working installation. Use native Pi. If version-manager shims
+depend on HOME, put the actual Node/npm executables first on PATH.
 
 ```bash
 (
@@ -97,48 +83,36 @@ on PATH.
   stage="$(mktemp -d)"
   trap 'rm -rf "$stage"' EXIT
   npm_cache="$(npm config get cache)"
-  npm ci --prefix runtime-probes/integration-deps \
-    --ignore-scripts --omit=dev --legacy-peer-deps --no-audit --no-fund
   HOME="$stage" npm_config_cache="$npm_cache" npm run install:local
   npm run test:integration -- "$(command -v pi)" \
-    "$stage/.local/share/dotfiles-pi-package/current/node_modules/yazan-pi-setup" \
-    "$PWD/runtime-probes/integration-deps/node_modules/pi-web-access" \
-    "$PWD/runtime-probes/integration-deps/node_modules/agent-browser"
+    "$stage/.local/share/dotfiles-pi-package/current/node_modules/yazan-pi-setup"
 )
 ```
 
 Require a successful exit. The gate uses a temporary HOME and synthetic provider;
-no real web searches or browser sessions run. Obtain authorization before using
-real provider or browser accounts. Linux CI runs the full gate with pinned native
-Pi and the external packages' lock under `runtime-probes/integration-deps`;
+no real provider calls run. Linux CI runs the full gate with pinned native Pi;
 source checks also run on macOS. Other runtime versions must pass the same
 capability checks before deployment.
 
 The gate prints a retained receipt directory with runtime versions, provider and
-tool events, lifecycle receipts, and telemetry. Pass a new directory as the
-optional fifth argument to select its location. CI publishes only the tested
-versions and source revision. Reproduce failures locally to inspect transcripts.
-The gate verifies:
+tool events, and lifecycle receipts. Pass a new directory as the optional third
+argument to select its location. CI publishes only the tested versions and source
+revision. Reproduce failures locally to inspect transcripts. The gate verifies:
 
 - Locked production dependencies, package discovery, and native SDK imports.
-- `web_search`, `fetch_content`, `get_search_content`, and `source_check` in
-  provider input; a missing-tool negative control must fail before
-  execution. The probe reads native transcript state through
-  `getCurrentSystemPrompt` and `getCurrentTools`, not a separate activation tool.
-- Upstream `agent-browser` skill discovery and absence of package-owned delegate
-  and workflow tools or skills.
+- `bg_start`, `bg_status`, `bg_list`, and `bg_kill` in provider input; a
+  missing-tool negative control must fail before execution.
+- Absence of removed package tools, commands, and skills.
 - Background start acceptance before completion, final stdout reaching provider
   input, lifecycle receipts, and orderly process shutdown. A local Node
   fixture waits for the provider to observe start acceptance before it can finish.
-- Opt-in telemetry and valid work continuing when telemetry fails.
 
 The RPC fixture keeps Pi alive until its provider sees the background terminal's
 final stdout and Pi emits `agent_settled`. It then closes stdin and awaits process
 close. Test-only tripwires allow 120 seconds for delivery and another 120 seconds
 for orderly shutdown before forced termination. The receipt is the complete
-offline gate on 2026-11-19: native Pi 1.5.2, Node 24.18.1, `pi-web-access` 0.47.0,
-and `agent-browser` 0.42.0 completed in 7 seconds. These tripwires do not limit
-production background jobs.
+offline gate on 2026-12-16: native Pi 1.10.0 and Node 26.13.1 completed in 4
+seconds. These tripwires do not limit production background jobs.
 
 ## Install the checked changes
 

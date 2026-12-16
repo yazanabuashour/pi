@@ -2,7 +2,7 @@
   "name": "yazan-pi-setup",
   "version": "1.0.0",
   "private": true,
-  "description": "Provider-independent Pi extensions and themes",
+  "description": "Background terminal extension for Pi",
   "license": "MIT",
   "author": "Yazan Abuashour",
   "repository": {
@@ -23,13 +23,9 @@
     "extensions": [
       "./extensions"
     ],
-    "skills": [],
-    "themes": [
-      "./themes"
-    ]
+    "skills": []
   },
   "dependencies": {
-    "@effect/platform-node": "4.1.4",
     "effect": "4.1.4"
   },
   "peerDependencies": {
@@ -42,7 +38,6 @@
     "@earendil-works/pi-ai": "1.5.2",
     "@earendil-works/pi-coding-agent": "1.5.2",
     "@earendil-works/pi-tui": "1.5.2",
-    "@effect/vitest": "4.1.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@oxlint/plugins": "1.96.0",
     "@types/node": "26.6.6",
@@ -53,37 +48,28 @@
     "oxlint-tsgolint": "7.0.2009",
     "typebox": "1.4.7",
     "typescript": "7.0.2",
-    "undici-types": "8.12.4",
-    "vite": "8.3.8",
-    "vitest": "5.1.0"
+    "undici-types": "8.12.4"
   },
   "type": "module",
   "files": [
     "LICENSE",
     "CONTRIBUTING.md",
     "SECURITY.md",
-    "AUTOMATIONS.md",
     "docs/**/*.md",
     "extensions/**/*.ts",
     "extensions/**/*.cjs",
     "extensions/**/*.md",
-    "runtime-probes/automation-telemetry.ts",
-    "themes",
     "!extensions/**/*.test.ts",
-    "!extensions/**/*.vitest.ts",
     "!extensions/**/*.test-support.ts"
   ],
   "scripts": {
-    "check": "npm run lint && npm run typecheck && bash scripts/check && bash scripts/test-declarations && bash scripts/test-update-extensions",
+    "check": "npm run lint && npm run typecheck && bash scripts/check && bash scripts/test-declarations",
     "install:local": "bash scripts/install-local",
-    "update:extensions": "bash scripts/update-extensions",
     "test:integration": "bash scripts/test-integration",
-    "format": "oxfmt \"extensions/**/*.{ts,cjs}\" \"runtime-probes/**/*.ts\" \"*.{json,ts}\" \"themes/*.json\"",
-    "format:check": "oxfmt --check \"extensions/**/*.{ts,cjs}\" \"runtime-probes/**/*.ts\" \"*.{json,ts}\" \"themes/*.json\"",
+    "format": "oxfmt \"extensions/**/*.{ts,cjs}\" \"runtime-probes/**/*.ts\" \"*.{json,ts}\"",
+    "format:check": "oxfmt --check \"extensions/**/*.{ts,cjs}\" \"runtime-probes/**/*.ts\" \"*.{json,ts}\"",
     "lint": "oxlint --deny-warnings --report-unused-disable-directives .",
-    "test": "npm run test:node && npm run test:vitest",
-    "test:node": "node --test --experimental-strip-types \"extensions/**/*.test.ts\" \"runtime-probes/*.test.ts\"",
-    "test:vitest": "vitest run",
+    "test": "node --test --experimental-strip-types \"extensions/**/*.test.ts\"",
     "typecheck": "bash scripts/patch-declarations && tsc --noEmit"
   }
 }

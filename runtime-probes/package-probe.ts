@@ -26,10 +26,6 @@ const requiredTools = [
   "read",
   "edit",
   "write",
-  "fetch_content",
-  "get_search_content",
-  "source_check",
-  "web_search",
 ];
 
 const terminalFixture = "dotfiles-native-background-completed";
@@ -109,21 +105,11 @@ function parentResponse(context: TranscriptContext, releasePath: string) {
   return fauxAssistantMessage("dotfiles-package-probe-ok");
 }
 
-function checkResources(
-  pi: ExtensionAPI,
-  context: TranscriptContext,
-  browserSkillName: string | undefined,
-) {
+function checkResources(pi: ExtensionAPI, context: TranscriptContext) {
   const resources = {
     systemPrompt: getCurrentSystemPrompt(context.messages),
     tools: getCurrentTools(context.messages),
   };
-
-  if (
-    !browserSkillName ||
-    !resources.systemPrompt.includes(`<name>${browserSkillName}</name>`)
-  )
-    throw new Error("upstream agent-browser skill was not discovered");
 
   for (const name of [
     "swarm",
@@ -138,8 +124,10 @@ function checkResources(
       throw new Error(`removed or extracted skill was discovered: ${name}`);
   }
 
-  if (pi.getCommands().some((command) => command.name === "swarm"))
-    throw new Error("obsolete swarm command was registered");
+  for (const name of ["swarm", "lg", "pr", "copy-all"]) {
+    if (pi.getCommands().some((command) => command.name === name))
+      throw new Error(`removed package command was registered: ${name}`);
+  }
 
   const names = new Set(resources.tools.map((tool) => tool.name));
 
@@ -185,25 +173,14 @@ export default function (pi: ExtensionAPI) {
     `pi-package-probe-release-${process.pid}`,
   );
 
-  let browserSkillName: string | undefined;
   pi.on("session_start", () => {
     if (process.env["DOTFILES_PI_PROBE_MISSING_TOOL"] === "1")
       pi.setActiveTools(
-        pi.getActiveTools().filter((name) => name !== "web_search"),
+        pi.getActiveTools().filter((name) => name !== "bg_start"),
       );
   });
   pi.on("session_shutdown", () => {
     NodeFS.rmSync(releasePath, { force: true });
-  });
-  pi.on("before_agent_start", (event) => {
-    const expectedSkill = process.env["DOTFILES_PI_PROBE_BROWSER_SKILL"];
-    browserSkillName = event.systemPromptOptions.skills?.find(
-      (skill) =>
-        !skill.disableModelInvocation &&
-        expectedSkill !== undefined &&
-        NodeFS.realpathSync(skill.filePath) ===
-          NodeFS.realpathSync(expectedSkill),
-    )?.name;
   });
 
   const faux = fauxProvider({
@@ -224,7 +201,7 @@ export default function (pi: ExtensionAPI) {
   const respond: FauxResponseFactory = (context) => {
     faux.appendResponses([respond]);
     recordProviderRequest(context);
-    checkResources(pi, context, browserSkillName);
+    checkResources(pi, context);
 
     return parentResponse(context, releasePath);
   };
