@@ -46,7 +46,7 @@
     "oxlint-tsgolint": "7.0.2009",
     "typebox": "1.4.7",
     "typescript": "7.0.2",
-    "undici-types": "8.12.4"
+    "undici-types": "8.14.1"
   },
   "overrides": {
     "@earendil-works/pi-coding-agent@1.8.0": {
