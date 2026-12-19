@@ -9,27 +9,75 @@ import {
 
 export { sanitizeOneLine, sanitizeText };
 
+const NON_PLAIN_ASCII_LINE_PATTERN = new RegExp(String.raw`[^\n\x20-\x7e]`);
+
+function isPrintableAscii(text: string) {
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+
+    if (code < 0x20 || code > 0x7e) return false;
+  }
+
+  return true;
+}
+
+function finalCarriageSegment(raw: string) {
+  let end = raw.length;
+
+  while (end > 0 && raw.charCodeAt(end - 1) === 0x0d) end--;
+
+  if (end === 0) return "";
+  const prev = raw.lastIndexOf("\r", end - 1);
+
+  if (prev < 0 && end === raw.length) return raw;
+
+  return raw.slice(prev + 1, end);
+}
+
 /** Split, sanitize, and wrap a stream's text into display lines. */
 export function buildOutputLines(text: string, width: number) {
   const safeWidth = Math.max(10, width);
   const out: string[] = [];
+  let source = text;
+  let allPlainAscii = !NON_PLAIN_ASCII_LINE_PATTERN.test(text);
+  let hasCarriage = false;
+  let hasOsc = false;
 
-  for (const raw of text.split("\n")) {
-    // Carriage-return progress lines (npm, cargo): keep only the final state.
-    let lastSegment = "";
+  if (!allPlainAscii) {
+    hasCarriage = text.includes("\r");
+    hasOsc = text.includes("\u001b]") || text.includes("\u009d");
 
-    for (const segment of raw.split("\r")) {
-      if (segment) lastSegment = segment;
+    // Without CR or cross-line OSC payloads, whole-buffer sanitization matches per-line.
+    if (!hasCarriage && !hasOsc) {
+      source = sanitizeText(text);
+      allPlainAscii = !NON_PLAIN_ASCII_LINE_PATTERN.test(source);
+    }
+  }
+
+  let start = 0;
+
+  while (start <= source.length) {
+    const next = source.indexOf("\n", start);
+    const raw = next < 0 ? source.slice(start) : source.slice(start, next);
+
+    if (allPlainAscii) {
+      if (raw.length <= safeWidth) out.push(raw);
+      else out.push(...wrapTextWithAnsi(raw, safeWidth));
+    } else {
+      const segment = hasCarriage ? finalCarriageSegment(raw) : raw;
+      const clean = hasCarriage || hasOsc ? sanitizeText(segment) : segment;
+
+      if (clean.length === 0) {
+        out.push("");
+      } else if (clean.length <= safeWidth && isPrintableAscii(clean)) {
+        out.push(clean);
+      } else {
+        out.push(...wrapTextWithAnsi(clean, safeWidth));
+      }
     }
 
-    const clean = sanitizeText(lastSegment);
-
-    if (clean.length === 0) {
-      out.push("");
-      continue;
-    }
-
-    out.push(...wrapTextWithAnsi(clean, safeWidth));
+    if (next < 0) break;
+    start = next + 1;
   }
 
   // A trailing newline must not pin the tail to an empty display row.
@@ -44,16 +92,16 @@ export function buildOutputLines(text: string, width: number) {
  * scrolling) must not re-wrap megabytes.
  */
 export function createOutputLineCache() {
-  let key: string | undefined;
+  let cachedVersion: number | undefined;
+  let cachedWidth: number | undefined;
   let lines: string[] = [];
 
   return {
-    get(text: string, version: number, width: number) {
-      const nextKey = `${version}:${width}`;
-
-      if (key !== nextKey) {
-        key = nextKey;
-        lines = buildOutputLines(text, width);
+    get(readText: () => string, version: number, width: number) {
+      if (cachedVersion !== version || cachedWidth !== width) {
+        cachedVersion = version;
+        cachedWidth = width;
+        lines = buildOutputLines(readText(), width);
       }
 
       return lines;

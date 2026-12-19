@@ -5,7 +5,6 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { BackgroundTerminalSession } from "./src/extension-session.ts";
-import { runTool } from "./src/runtime.ts";
 import type { BackgroundTerminalDetailsV1 } from "./src/domain.ts";
 import { cwd, nodeCmd, pollUntil } from "./manager.test-support.ts";
 
@@ -67,13 +66,14 @@ for (const policy of ["automatic", "host"] as const)
       NodeAssert.ok(shutdown);
       await startSession({ reason: "startup" }, context);
 
-      const manager = await session.getManager();
+      const manager = session.getManager();
 
       const startAndSettle = async (title: string) => {
-        const snapshot = await runTool(
-          session.getRuntime(),
-          manager.start({ command: nodeCmd(""), title, cwd }),
-        );
+        const snapshot = await manager.start({
+          command: nodeCmd(""),
+          title,
+          cwd,
+        });
 
         NodeAssert.equal(session.recordStart(snapshot), true);
         NodeAssert.equal(
@@ -135,19 +135,19 @@ await NodeTest(
 
     const session = new BackgroundTerminalSession(api);
     await events.get("session_start")?.({ reason: "startup" }, context);
-    const manager = await session.getManager();
-    const runtime = session.getRuntime();
+    const manager = session.getManager();
 
-    const snapshot = await runTool(
-      runtime,
-      manager.start({ command: nodeCmd(""), title: "disposal failure", cwd }),
-    );
+    const snapshot = await manager.start({
+      command: nodeCmd(""),
+      title: "disposal failure",
+      cwd,
+    });
 
     NodeAssert.equal(session.recordStart(snapshot), true);
     NodeAssert.ok(await pollUntil(() => snapshot.status !== "running"));
-    const dispose = runtime.dispose.bind(runtime);
-    test.mock.method(runtime, "dispose", async () => {
-      await dispose();
+    const disposeAll = manager.disposeAll.bind(manager);
+    test.mock.method(manager, "disposeAll", async () => {
+      await disposeAll();
       throw new Error("fixture disposal failure");
     });
     const shutdown = events.get("session_shutdown");

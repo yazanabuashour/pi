@@ -1,5 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeFS from "node:fs";
 
 import * as NodePath from "node:path";
@@ -17,30 +19,27 @@ import {
   withManager,
 } from "./manager.test-support.ts";
 import type { TerminalSnapshot } from "./src/domain.ts";
-import { MAX_TRACKED, TerminalManager } from "./src/manager.ts";
-import { createTerminalRuntime, runTool } from "./src/runtime.ts";
+import { createTerminalManager, MAX_TRACKED } from "./src/manager.ts";
 
 await NodeTest(
   "pruning drops the oldest settled entries past MAX_TRACKED, never running ones",
   async () => {
-    await withManager(async (manager, runtime) => {
-      const keeper = await runTool(
-        runtime,
-        manager.start({
-          command: nodeCmd("setInterval(() => {}, 1000)"),
-          title: "keeper",
-          cwd,
-        }),
-      );
+    await withManager(async (manager) => {
+      const keeper = await manager.start({
+        command: nodeCmd("setInterval(() => {}, 1000)"),
+        title: "keeper",
+        cwd,
+      });
 
       const settledIds: string[] = [];
       let oldestLog: string | undefined;
 
       for (let i = 0; i < MAX_TRACKED + 4; i++) {
-        const snap = await runTool(
-          runtime,
-          manager.start({ command: "true", title: `quick-${i}`, cwd }),
-        );
+        const snap = await manager.start({
+          command: "true",
+          title: `quick-${i}`,
+          cwd,
+        });
 
         settledIds.push(snap.id);
         await settlement(manager, snap.id);
@@ -68,7 +67,7 @@ await NodeTest(
       // The latest settled entries survive.
       NodeAssert.equal(remaining.includes(latestId), true);
 
-      const [historical] = await runTool(runtime, manager.kill([oldestId]));
+      const [historical] = await manager.kill([oldestId]);
       NodeAssert.ok(historical);
       NodeAssert.equal(historical.title, "quick-0");
       NodeAssert.equal(historical.status, "done");
@@ -79,15 +78,38 @@ await NodeTest(
 );
 
 await NodeTest(
-  "runtime disposal removes the private spill directory",
-  async () => {
-    const runtime = createTerminalRuntime();
-    const manager = await runtime.runPromise(TerminalManager);
+  "runtime disposal removes the private spill directory and sweeps only dead-PID orphans",
+  async (test) => {
+    const base = NodePath.join(NodeOS.tmpdir(), "pi-background-terminals");
+    NodeFS.mkdirSync(base, { recursive: true, mode: 0o700 });
 
-    const snap = await runTool(
-      runtime,
-      manager.start({ command: "node --version", title: "cleanup", cwd }),
+    const exited = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]);
+    const deadPid = exited.pid;
+    NodeAssert.ok(deadPid > 0);
+
+    const deadOrphan = NodeFS.mkdtempSync(
+      NodePath.join(base, `session-${deadPid}-`),
     );
+
+    const liveSibling = NodeFS.mkdtempSync(
+      NodePath.join(base, `session-${process.ppid}-`),
+    );
+
+    const unrelated = NodeFS.mkdtempSync(NodePath.join(base, "keep-"));
+
+    test.after(() => {
+      NodeFS.rmSync(deadOrphan, { recursive: true, force: true });
+      NodeFS.rmSync(liveSibling, { recursive: true, force: true });
+      NodeFS.rmSync(unrelated, { recursive: true, force: true });
+    });
+
+    const manager = createTerminalManager();
+
+    const snap = await manager.start({
+      command: "node --version",
+      title: "cleanup",
+      cwd,
+    });
 
     const { snap: done } = await settlement(manager, snap.id);
     const spillPath = done.stdout.spillPath;
@@ -95,25 +117,37 @@ await NodeTest(
     const spillDir = NodePath.dirname(spillPath);
     NodeAssert.equal(NodeFS.existsSync(spillDir), true);
 
-    await runtime.dispose();
+    await manager.disposeAll();
 
     NodeAssert.equal(NodeFS.existsSync(spillDir), false);
+    NodeAssert.equal(
+      NodeFS.existsSync(deadOrphan),
+      false,
+      "dead-PID spill orphan was swept",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(liveSibling),
+      true,
+      "live sibling spill dir survived sweep",
+    );
+    NodeAssert.equal(
+      NodeFS.existsSync(unrelated),
+      true,
+      "unrelated directory survived sweep",
+    );
   },
 );
 
 await NodeTest(
   "a process 'error' event settles failed with errorText and no bogus exit code",
   async () => {
-    await withManager(async (manager, runtime) => {
+    await withManager(async (manager) => {
       // The manager must handle ENOENT even when tool-layer cwd validation is bypassed.
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: "true",
-          title: "bad-cwd",
-          cwd: "/definitely/not/a/real/dir-12345",
-        }),
-      );
+      const snap = await manager.start({
+        command: "true",
+        title: "bad-cwd",
+        cwd: "/definitely/not/a/real/dir-12345",
+      });
 
       const { snap: failed } = await settlement(manager, snap.id);
       NodeAssert.equal(failed.status, "failed");
@@ -186,9 +220,7 @@ await NodeTest(
       snapshot: {},
     });
 
-    await withManager(async (_manager, runtime) => {
-      await runTool(runtime, flushSpillStreams(entry));
-    });
+    await flushSpillStreams(entry);
     NodeAssert.match(entry.snapshot.cleanupIncomplete ?? "", /flush timed out/);
     NodeAssert.equal(entry.stdoutBuf.spillPath, undefined);
     NodeAssert.equal(
@@ -219,7 +251,7 @@ await NodeTest(
 await NodeTest(
   "the spill file holds the complete capture when the settle hook fires, beyond the in-memory cap",
   async () => {
-    await withManager(async (manager, runtime) => {
+    await withManager(async (manager) => {
       const chunk = 1 << 16; // 64 KiB per write
       const writes = 48; // 3 MiB total > 2 MiB RETAINED_PER_STREAM
       const totalBytes = chunk * writes;
@@ -237,16 +269,13 @@ await NodeTest(
         });
       });
 
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: nodeCmd(
-            `const s = "x".repeat(${chunk}); for (let i = 0; i < ${writes}; i++) process.stdout.write(s);`,
-          ),
-          title: "firehose",
-          cwd,
-        }),
-      );
+      const snap = await manager.start({
+        command: nodeCmd(
+          `const s = "x".repeat(${chunk}); for (let i = 0; i < ${writes}; i++) process.stdout.write(s);`,
+        ),
+        title: "firehose",
+        cwd,
+      });
 
       const done = await settledOnce;
       NodeAssert.equal(done.id, snap.id);

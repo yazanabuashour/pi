@@ -1,7 +1,10 @@
-import { Cause, Deferred, Effect, Exit, Scope } from "effect";
+import {
+  raceTimeout,
+  throwIfAborted,
+  type AbortableOptions,
+} from "./async-control.ts";
 import {
   MAX_SETTLED_HISTORY,
-  bounded,
   MAX_TRACKED,
   SETTLE_GRACE_MS,
   STOP_TIMEOUT_MS,
@@ -27,16 +30,15 @@ export interface ManagerState {
   readonly killInterest: Map<string, number>;
   readonly listeners: Set<() => void>;
   readonly idListeners: Map<string, Set<() => void>>;
-  readonly runCleanup: (effect: Effect.Effect<void>) => void;
+  readonly runCleanup: (work: Promise<void>) => void;
   counter: number;
-  reserved: number;
   disposed: boolean;
   spillDir: string | undefined | null;
   onSettled: ((snapshot: TerminalSnapshot) => void) | undefined;
 }
 
 export function createManagerState(
-  runCleanup: (effect: Effect.Effect<void>) => void,
+  runCleanup: (work: Promise<void>) => void,
 ): ManagerState {
   return {
     entries: new Map(),
@@ -46,11 +48,24 @@ export function createManagerState(
     idListeners: new Map(),
     runCleanup,
     counter: 0,
-    reserved: 0,
     disposed: false,
     spillDir: undefined,
     onSettled: undefined,
   };
+}
+
+export function notifyOutput(state: ManagerState, id: string) {
+  const listeners = state.idListeners.get(id);
+
+  if (!listeners) return;
+
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch {
+      // A failed render listener must not corrupt lifecycle state.
+    }
+  }
 }
 
 export function notify(state: ManagerState, id?: string) {
@@ -62,21 +77,17 @@ export function notify(state: ManagerState, id?: string) {
     }
   }
 
-  if (!id) return;
-
-  for (const listener of state.idListeners.get(id) ?? []) {
-    try {
-      listener();
-    } catch {
-      // A failed render listener must not corrupt lifecycle state.
-    }
-  }
+  if (id) notifyOutput(state, id);
 }
 
 export function runningCount(state: ManagerState) {
-  return [...state.entries.values()].filter(
-    (entry) => entry.snapshot.status === "running",
-  ).length;
+  let count = 0;
+
+  for (const entry of state.entries.values()) {
+    if (entry.snapshot.status === "running") count++;
+  }
+
+  return count;
 }
 
 export function addKillInterest(
@@ -100,19 +111,6 @@ export function releaseKillInterest(
   }
 }
 
-export function closeEntryScope(entry: Entry) {
-  return Scope.close(entry.scope, Exit.void).pipe(
-    Effect.catchCause((cause) =>
-      Effect.sync(() => {
-        entry.stdioCleanupIncomplete = false;
-        entry.snapshot.cleanupIncomplete = bounded(
-          `Terminal scope cleanup failed: ${Cause.pretty(cause)}`,
-        );
-      }),
-    ),
-  );
-}
-
 export function pruneSettled(state: ManagerState) {
   if (state.entries.size <= MAX_TRACKED) return;
 
@@ -131,7 +129,7 @@ export function pruneSettled(state: ManagerState) {
   for (const entry of candidates) {
     if (state.entries.size <= MAX_TRACKED) break;
     state.entries.delete(entry.snapshot.id);
-    state.runCleanup(closeEntryScope(entry));
+    state.runCleanup(entry.close());
   }
 }
 
@@ -153,10 +151,19 @@ function rememberSettlement(state: ManagerState, entry: Entry) {
   }
 }
 
+export function cancelExitCleanup(entry: Entry) {
+  if (entry.exitCleanupTimer === undefined) return;
+  clearTimeout(entry.exitCleanupTimer);
+  entry.exitCleanupTimer = undefined;
+}
+
 export function settle(state: ManagerState, entry: Entry) {
   const snapshot = entry.snapshot;
 
   if (snapshot.status !== "running") return;
+
+  if (!entry.exited && entry.settled.done) return;
+  cancelExitCleanup(entry);
 
   if (entry.exited) {
     snapshot.settledAt = Date.now();
@@ -173,7 +180,7 @@ export function settle(state: ManagerState, entry: Entry) {
   }
 
   entry.settling = false;
-  Deferred.doneUnsafe(entry.settled, Effect.void);
+  entry.settled.resolve();
   notify(state, snapshot.id);
 
   try {
@@ -189,52 +196,70 @@ export function settleAfterFlush(state: ManagerState, entry: Entry) {
   if (entry.settling || entry.snapshot.status !== "running") return;
   entry.settling = true;
   state.runCleanup(
-    flushSpillStreams(entry).pipe(
-      Effect.andThen(Effect.sync(() => settle(state, entry))),
-    ),
+    flushSpillStreams(entry).finally(() => {
+      settle(state, entry);
+    }),
   );
+}
+
+export async function runEntryCleanup(
+  state: ManagerState,
+  entry: Entry,
+): Promise<void> {
+  try {
+    await raceTimeout(entry.close(), STOP_TIMEOUT_MS);
+  } finally {
+    if (
+      entry.snapshot.status === "running" &&
+      !entry.settling &&
+      !entry.settled.done
+    ) {
+      entry.snapshot.cleanupIncomplete ??=
+        "Cleanup ended without observing process exit";
+      settle(state, entry);
+    }
+  }
 }
 
 export function scheduleExitCleanup(state: ManagerState, entry: Entry) {
-  if (entry.exitCleanupStarted) return;
+  if (entry.exitCleanupStarted || state.disposed) return;
   entry.exitCleanupStarted = true;
-  state.runCleanup(
-    Effect.sleep(SETTLE_GRACE_MS).pipe(
-      Effect.andThen(
-        Effect.suspend(() =>
-          entry.snapshot.status === "running" && !entry.stdioClosed
-            ? closeEntryScope(entry).pipe(
-                Effect.timeout(STOP_TIMEOUT_MS),
-                Effect.ignore,
-              )
-            : Effect.void,
-        ),
-      ),
-    ),
-  );
+  entry.exitCleanupTimer = setTimeout(() => {
+    entry.exitCleanupTimer = undefined;
+
+    if (
+      entry.snapshot.status !== "running" ||
+      entry.stdioClosed ||
+      state.disposed
+    )
+      return;
+    state.runCleanup(runEntryCleanup(state, entry));
+  }, SETTLE_GRACE_MS);
 }
 
-export function waitForTerminal(state: ManagerState, id: string) {
-  return Effect.suspend(() => {
-    const entry = state.entries.get(id);
+export async function waitForTerminal(
+  state: ManagerState,
+  id: string,
+  abort?: AbortableOptions,
+): Promise<TerminalSnapshot> {
+  throwIfAborted(abort);
+  const entry = state.entries.get(id);
 
-    if (!entry) return terminalStatus(state, id);
+  if (!entry) return terminalStatus(state, id);
+  await entry.settled.wait(abort);
 
-    return Deferred.await(entry.settled).pipe(Effect.as(entry.snapshot));
-  });
+  return entry.snapshot;
 }
 
-export function terminalStatus(state: ManagerState, id: string) {
-  return Effect.suspend(
-    (): Effect.Effect<TerminalSnapshot, UnknownTerminalError> => {
-      const entry = state.entries.get(id);
+export async function terminalStatus(
+  state: ManagerState,
+  id: string,
+): Promise<TerminalSnapshot> {
+  const entry = state.entries.get(id);
 
-      if (entry) return Effect.succeed(entry.snapshot);
-      const known = [...state.entries.keys()];
-
-      return new UnknownTerminalError({
-        message: `Unknown terminal id "${id}". Known: ${known.join(", ") || "none"}.`,
-      });
-    },
+  if (entry) return entry.snapshot;
+  const known = [...state.entries.keys()];
+  throw new UnknownTerminalError(
+    `Unknown terminal id "${id}". Known: ${known.join(", ") || "none"}.`,
   );
 }

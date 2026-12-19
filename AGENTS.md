@@ -19,8 +19,8 @@ profiles, or upstream updates.
   protocol quirks in adapters.
 - Own promises and resources until settlement on every exit. Owners create
   cancellation. Preserve its reason, prevent stale writes, and observe work that
-  ignores abort. Use scoped Effect interruption; convert to `AbortSignal` at
-  external boundaries.
+  ignores abort. Use scoped resource ownership and `AbortSignal` for
+  cancellation at async boundaries.
 - Use typed failures for expected outcomes and defects for broken invariants.
   Preserve cause and context; handle every variant. Distinguish acceptance from
   completion. Catch only to recover, translate, add context, retry, or clean up.

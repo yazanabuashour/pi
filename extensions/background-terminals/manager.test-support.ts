@@ -1,7 +1,9 @@
 import * as NodeTimersPromises from "node:timers/promises";
 import type { TerminalSnapshot } from "./src/domain.ts";
-import { TerminalManager, type TerminalManagerService } from "./src/manager.ts";
-import { createTerminalRuntime } from "./src/runtime.ts";
+import {
+  createTerminalManager,
+  type TerminalManagerService,
+} from "./src/manager.ts";
 
 export const cwd = process.cwd();
 
@@ -10,18 +12,14 @@ export function nodeCmd(script: string) {
 }
 
 export async function withManager(
-  run: (
-    manager: TerminalManagerService,
-    runtime: ReturnType<typeof createTerminalRuntime>,
-  ) => Promise<void>,
+  run: (manager: TerminalManagerService) => Promise<void>,
 ) {
-  const runtime = createTerminalRuntime();
+  const manager = createTerminalManager();
 
   try {
-    const manager = await runtime.runPromise(TerminalManager);
-    await run(manager, runtime);
+    await run(manager);
   } finally {
-    await runtime.dispose();
+    await manager.disposeAll();
   }
 }
 

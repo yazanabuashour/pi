@@ -14,25 +14,21 @@ import {
   settlement,
   withManager,
 } from "./manager.test-support.ts";
-import { runTool } from "./src/runtime.ts";
 
 await NodeTest(
   "aborting the kill wait does not cancel the termination",
   async () => {
-    await withManager(async (manager, runtime) => {
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command:
-            hostPlatform === "win32"
-              ? nodeCmd("setInterval(() => {}, 1000)")
-              : `exec ${nodeCmd(
-                  'process.on("SIGTERM", () => process.stdout.write("term\\n")); process.stdout.write("ready\\n"); setInterval(() => {}, 1000);',
-                )}`,
-          title: "abort-race",
-          cwd,
-        }),
-      );
+    await withManager(async (manager) => {
+      const snap = await manager.start({
+        command:
+          hostPlatform === "win32"
+            ? nodeCmd("setInterval(() => {}, 1000)")
+            : `exec ${nodeCmd(
+                'process.on("SIGTERM", () => process.stdout.write("term\\n")); process.stdout.write("ready\\n"); setInterval(() => {}, 1000);',
+              )}`,
+        title: "abort-race",
+        cwd,
+      });
 
       const pid = snap.pid;
       NodeAssert.ok(pid);
@@ -50,9 +46,7 @@ await NodeTest(
       const preAborted = new AbortController();
       preAborted.abort(reason);
       await NodeAssert.rejects(
-        runTool(runtime, manager.kill([snap.id]), {
-          signal: preAborted.signal,
-        }),
+        manager.kill([snap.id], { signal: preAborted.signal }),
         { cause: reason },
       );
       NodeAssert.equal(
@@ -64,7 +58,7 @@ await NodeTest(
       // Once accepted, interrupt only the caller's wait, not owned cleanup.
       const controller = new AbortController();
 
-      const killPromise = runTool(runtime, manager.kill([snap.id]), {
+      const killPromise = manager.kill([snap.id], {
         signal: controller.signal,
         interruptMessage: "aborted",
       });
@@ -89,21 +83,18 @@ await NodeTest(
   "normal exit after a stop request preserves its exit code",
   { skip: hostPlatform === "win32" },
   async () => {
-    await withManager(async (manager, runtime) => {
+    await withManager(async (manager) => {
       for (const code of [0, 7]) {
-        const snap = await runTool(
-          runtime,
-          manager.start({
-            command: `exec ${nodeCmd(`process.on("SIGTERM", () => process.exit(${code})); process.stdout.write("ready\\n"); setInterval(() => {}, 1000);`)}`,
-            title: "normal-exit-on-stop",
-            cwd,
-          }),
-        );
+        const snap = await manager.start({
+          command: `exec ${nodeCmd(`process.on("SIGTERM", () => process.exit(${code})); process.stdout.write("ready\\n"); setInterval(() => {}, 1000);`)}`,
+          title: "normal-exit-on-stop",
+          cwd,
+        });
 
         NodeAssert.ok(
           await pollUntil(() => snap.stdout.text.includes("ready")),
         );
-        const [result] = await runTool(runtime, manager.kill([snap.id]));
+        const [result] = await manager.kill([snap.id]);
         NodeAssert.equal(result?.stopRequested, true);
         NodeAssert.equal(result?.killed, false);
         NodeAssert.equal(result?.status, code === 0 ? "done" : "failed");
@@ -141,20 +132,21 @@ for (const exitTiming of ["before-stop", "after-cleanup"] as const) {
       NodeModule.syncBuiltinESMExports();
 
       try {
-        await withManager(async (manager, runtime) => {
+        await withManager(async (manager) => {
           const events: string[] = [];
           manager.view.setOnSettled((snapshot) => events.push(snapshot.status));
 
-          const snap = await runTool(
-            runtime,
-            manager.start({ command: "ignored", title: "ignored", cwd }),
-          );
+          const snap = await manager.start({
+            command: "ignored",
+            title: "ignored",
+            cwd,
+          });
 
           child.emit("error", new Error("fixture signal failure after spawn"));
 
           if (exitTiming === "before-stop") child.emit("exit", null, "SIGSEGV");
 
-          const [result] = await runTool(runtime, manager.kill([snap.id]), {
+          const [result] = await manager.kill([snap.id], {
             signal: AbortSignal.timeout(TERMINAL_SHUTDOWN_TIMEOUT_MS),
           });
 
@@ -218,16 +210,17 @@ for (const exitTiming of ["before-stop", "after-cleanup"] as const) {
 await NodeTest(
   "status returns the snapshot and rejects unknown ids with the known list",
   async () => {
-    await withManager(async (manager, runtime) => {
-      const snap = await runTool(
-        runtime,
-        manager.start({ command: "true", title: "status", cwd }),
-      );
+    await withManager(async (manager) => {
+      const snap = await manager.start({
+        command: "true",
+        title: "status",
+        cwd,
+      });
 
-      const seen = await runTool(runtime, manager.status(snap.id));
+      const seen = await manager.status(snap.id);
       NodeAssert.equal(seen.id, snap.id);
       await NodeAssert.rejects(
-        runTool(runtime, manager.status("bt-999")),
+        manager.status("bt-999"),
         /Unknown terminal id "bt-999"\. Known: bt-1\./,
       );
     });

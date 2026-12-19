@@ -18,15 +18,38 @@ const CONTROL_PATTERN = new RegExp(
   "g",
 );
 
+const CONTROL_TEST_PATTERN = new RegExp(
+  String.raw`[\u0000-\u0008\u000b-\u001f\u007f-\u009f]`,
+);
+
+const UNSAFE_PATTERN = new RegExp(
+  String.raw`[\u0000-\u0009\u000b-\u001f\u007f-\u009f]`,
+);
+
 /** Strip terminal controls while retaining newlines and expanding tabs. */
 export function sanitizeText(text: string) {
+  if (!UNSAFE_PATTERN.test(text)) return text;
+
+  let cleaned = text;
+
   // Strip complete OSC strings first so their payload cannot become visible.
-  return text
-    .replace(OSC_PATTERN, "")
-    .replace(CSI_PATTERN, "")
-    .replace(ESCAPE_PATTERN, "")
-    .replace(CONTROL_PATTERN, "")
-    .replaceAll("\t", "  ");
+  if (cleaned.includes("\u001b]") || cleaned.includes("\u009d")) {
+    cleaned = cleaned.replace(OSC_PATTERN, "");
+  }
+
+  if (cleaned.includes("\u001b[") || cleaned.includes("\u009b")) {
+    cleaned = cleaned.replace(CSI_PATTERN, "");
+  }
+
+  if (cleaned.includes("\u001b")) {
+    cleaned = cleaned.replace(ESCAPE_PATTERN, "");
+  }
+
+  if (CONTROL_TEST_PATTERN.test(cleaned)) {
+    cleaned = cleaned.replace(CONTROL_PATTERN, "");
+  }
+
+  return cleaned.includes("\t") ? cleaned.replaceAll("\t", "  ") : cleaned;
 }
 
 /** Sanitize fixed-height metadata before applying trusted theme styling. */

@@ -169,36 +169,55 @@ await NodeTest(
 );
 
 await NodeTest(
-  "output lines refresh after new output and rewrap after resizing",
+  "output lines skip reads on cache hits, refresh on new output, and rewrap after resizing",
   () => {
     const cache = createOutputLineCache();
-    const first = cache.get("first", 1, 80);
-    NodeAssert.deepEqual(first, ["first"]);
+    let reads = 0;
 
-    const newVersion = cache.get("second", 2, 80);
-    NodeAssert.deepEqual(newVersion, ["second"]);
+    const read = (value: string) => () => {
+      reads++;
+
+      return value;
+    };
+
+    NodeAssert.deepEqual(cache.get(read("first"), 1, 80), ["first"]);
+    NodeAssert.deepEqual(cache.get(read("stale"), 1, 80), ["first"]);
+    NodeAssert.equal(reads, 1, "cache hit does not re-read buffer text");
+
+    NodeAssert.deepEqual(cache.get(read("second"), 2, 80), ["second"]);
+    NodeAssert.equal(reads, 2);
 
     const text = "x".repeat(25);
-    NodeAssert.deepEqual(cache.get(text, 3, 80), [text]);
-    const newWidth = cache.get(text, 3, 10);
+    NodeAssert.deepEqual(cache.get(read(text), 3, 80), [text]);
+    const newWidth = cache.get(read(text), 3, 10);
     NodeAssert.ok(newWidth.every((line) => line.length <= 10));
     NodeAssert.equal(newWidth.join(""), text);
-    NodeAssert.deepEqual(cache.get(text, 3, 80), [text]);
+    NodeAssert.deepEqual(cache.get(read(text), 3, 80), [text]);
+    NodeAssert.equal(reads, 5);
   },
 );
 
 await NodeTest(
-  "buildOutputLines wraps long lines and keeps only the final CR segment",
+  "buildOutputLines wraps long lines, preserves line boundaries across OSC, and keeps only the final CR segment",
   () => {
     const lines = buildOutputLines("progress 1\rprogress 2\rdone\nnext", 80);
     NodeAssert.deepEqual(lines, ["done", "next"]);
     NodeAssert.deepEqual(buildOutputLines("progress 1\rprogress 2\r", 80), [
       "progress 2",
     ]);
+    // An unterminated OSC on one line must not swallow the following line.
+    NodeAssert.deepEqual(buildOutputLines("\u001b]0;title\nnext\u0007", 80), [
+      "0;title",
+      "next",
+    ]);
 
     const wrapped = buildOutputLines("x".repeat(25), 10);
     NodeAssert.ok(wrapped.length > 1);
     NodeAssert.equal(wrapped.join(""), "x".repeat(25));
+
+    const wide = buildOutputLines("日本語日本語", 10);
+    NodeAssert.ok(wide.length > 1);
+    NodeAssert.equal(wide.join(""), "日本語日本語");
   },
 );
 

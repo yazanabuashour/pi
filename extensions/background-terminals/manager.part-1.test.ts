@@ -14,28 +14,24 @@ import {
   settlement,
   withManager,
 } from "./manager.test-support.ts";
-import { runTool } from "./src/runtime.ts";
 
 await NodeTest(
   "happy path: stdout and stderr captured separately, settles done, hook fires once",
   async () => {
-    await withManager(async (manager, runtime) => {
+    await withManager(async (manager) => {
       const settled: Array<{ id: string; status: string }> = [];
 
       manager.view.setOnSettled((snap) =>
         settled.push({ id: snap.id, status: snap.status }),
       );
 
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: nodeCmd(
-            'process.stdout.write("out-line\\n"); process.stderr.write("err-line\\n");',
-          ),
-          title: "happy",
-          cwd,
-        }),
-      );
+      const snap = await manager.start({
+        command: nodeCmd(
+          'process.stdout.write("out-line\\n"); process.stderr.write("err-line\\n");',
+        ),
+        title: "happy",
+        cwd,
+      });
 
       NodeAssert.equal(snap.status, "running");
       NodeAssert.ok(snap.pid);
@@ -80,37 +76,31 @@ await NodeTest(
 await NodeTest(
   "non-zero exit settles as failed with or without a shell",
   async () => {
-    await withManager(async (manager, runtime) => {
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: nodeCmd("process.exit(3)"),
-          title: "fails",
-          cwd,
-        }),
-      );
+    await withManager(async (manager) => {
+      const snap = await manager.start({
+        command: nodeCmd("process.exit(3)"),
+        title: "fails",
+        cwd,
+      });
 
       const { snap: failed } = await settlement(manager, snap.id);
       NodeAssert.equal(failed.status, "failed");
       NodeAssert.equal(failed.exitCode, 3);
 
-      const direct = await runTool(
-        runtime,
-        manager.start({
-          command: "display only",
-          title: "direct",
-          cwd,
-          argv: {
-            file: process.execPath,
-            args: [
-              "-e",
-              "console.log(process.argv[1]); console.log(process.env.CHILD_ONLY); process.exit(4)",
-              "$HOME;|",
-            ],
-          },
-          env: { ...process.env, CHILD_ONLY: "isolated" },
-        }),
-      );
+      const direct = await manager.start({
+        command: "display only",
+        title: "direct",
+        cwd,
+        argv: {
+          file: process.execPath,
+          args: [
+            "-e",
+            "console.log(process.argv[1]); console.log(process.env.CHILD_ONLY); process.exit(4)",
+            "$HOME;|",
+          ],
+        },
+        env: { ...process.env, CHILD_ONLY: "isolated" },
+      });
 
       const { snap: directFailed } = await settlement(manager, direct.id);
       NodeAssert.equal(directFailed.exitCode, 4);
@@ -123,19 +113,16 @@ await NodeTest(
 await NodeTest(
   "kill settles a never-exiting process as killed and resolves after settle; repeat kill is a no-op",
   async () => {
-    await withManager(async (manager, runtime) => {
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: nodeCmd("setInterval(() => {}, 1000)"),
-          title: "immortal",
-          cwd,
-        }),
-      );
+    await withManager(async (manager) => {
+      const snap = await manager.start({
+        command: nodeCmd("setInterval(() => {}, 1000)"),
+        title: "immortal",
+        cwd,
+      });
 
       NodeAssert.equal(snap.status, "running");
 
-      const report = await runTool(runtime, manager.kill([snap.id]));
+      const report = await manager.kill([snap.id]);
       NodeAssert.equal(report.length, 1);
       const [result] = report;
       NodeAssert.ok(result);
@@ -149,7 +136,7 @@ await NodeTest(
       NodeAssert.equal(after?.status, "killed");
       NodeAssert.ok(after?.signal);
 
-      const second = await runTool(runtime, manager.kill([snap.id]));
+      const second = await manager.kill([snap.id]);
       const [secondResult] = second;
       NodeAssert.ok(secondResult);
       NodeAssert.equal(secondResult.killed, false);
@@ -163,17 +150,14 @@ await NodeTest(
   "a SIGTERM-resistant child is escalated to SIGKILL within the teardown bound",
   { skip: hostPlatform === "win32" },
   async () => {
-    await withManager(async (manager, runtime) => {
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: `exec ${nodeCmd(
-            'process.on("SIGTERM", () => process.stdout.write("term\\n")); process.stdout.write("ready\\n"); setInterval(() => {}, 1000);',
-          )}`,
-          title: "term-resistant",
-          cwd,
-        }),
-      );
+    await withManager(async (manager) => {
+      const snap = await manager.start({
+        command: `exec ${nodeCmd(
+          'process.on("SIGTERM", () => process.stdout.write("term\\n")); process.stdout.write("ready\\n"); setInterval(() => {}, 1000);',
+        )}`,
+        title: "term-resistant",
+        cwd,
+      });
 
       NodeAssert.ok(
         await pollUntil(() =>
@@ -183,7 +167,7 @@ await NodeTest(
       );
 
       const startedAt = Date.now();
-      const [result] = await runTool(runtime, manager.kill([snap.id]));
+      const [result] = await manager.kill([snap.id]);
       const elapsed = Date.now() - startedAt;
 
       NodeAssert.ok(result);

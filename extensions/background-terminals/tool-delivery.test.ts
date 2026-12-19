@@ -187,6 +187,41 @@ await NodeTest(
     NodeAssert.ok(status);
     setIdle();
 
+    const abortReason = new Error("caller cancelled status wait");
+    const preAborted = new AbortController();
+    preAborted.abort(abortReason);
+    await NodeAssert.rejects(
+      status.execute(
+        "wait-preabort",
+        { id: terminal.id, wait: true },
+        preAborted.signal,
+        undefined,
+        context,
+      ),
+      {
+        message: "Wait aborted; the terminal was not stopped.",
+        cause: abortReason,
+      },
+    );
+    NodeAssert.equal(terminal.status, "running");
+
+    const midAbort = new AbortController();
+
+    const midWait = status.execute(
+      "wait-midabort",
+      { id: terminal.id, wait: true },
+      midAbort.signal,
+      undefined,
+      context,
+    );
+
+    midAbort.abort(abortReason);
+    await NodeAssert.rejects(midWait, {
+      message: "Wait aborted; the terminal was not stopped.",
+      cause: abortReason,
+    });
+    NodeAssert.equal(terminal.status, "running");
+
     const waiting = status.execute(
       "wait",
       { id: terminal.id, wait: true },
@@ -195,7 +230,7 @@ await NodeTest(
       context,
     );
 
-    (await session.getManager()).view.requestKill(terminal.id);
+    session.getManager().view.requestKill(terminal.id);
     const result = JSON.stringify(await waiting);
     NodeAssert.match(result, /finite/);
     NodeAssert.match(result, /"status":"(done|killed)"/);

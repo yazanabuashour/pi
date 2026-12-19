@@ -1,4 +1,7 @@
-import { truncateTail } from "@earendil-works/pi-coding-agent";
+import {
+  DEFAULT_MAX_LINES,
+  truncateTail,
+} from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import {
   BackgroundTerminalDetailsSchema,
@@ -7,6 +10,7 @@ import {
   type OutputView,
   type TerminalSnapshot,
 } from "./domain.ts";
+import { outputTail } from "./output.ts";
 import { STATUS_STDERR_MAX, STATUS_STDOUT_MAX } from "./prompt.ts";
 
 const StreamSummarySchema = Type.Object({
@@ -78,7 +82,9 @@ export function terminalSummary(
 }
 
 function streamOutput(view: OutputView, maxBytes: number) {
-  const tail = truncateTail(view.text, { maxBytes });
+  const tail = truncateTail(outputTail(view, maxBytes, DEFAULT_MAX_LINES), {
+    maxBytes,
+  });
 
   return {
     ...streamSummary(view),

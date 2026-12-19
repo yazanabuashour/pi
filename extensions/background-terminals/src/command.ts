@@ -10,7 +10,7 @@ export function registerTerminalCommand(
   pi.registerCommand("ps", {
     description: "List and inspect background terminals",
     handler: async (_args, context) => {
-      const manager = await session.getManager();
+      const manager = session.getManager();
 
       if (context.mode !== "tui") {
         if (context.hasUI) {

@@ -1,8 +1,8 @@
-import policy, { effectConfig } from "@yazanabuashour/oxlint-config";
+import policy from "@yazanabuashour/oxlint-config";
 import { defineConfig } from "oxlint";
 
 export default defineConfig({
-  extends: [policy, effectConfig],
+  extends: [policy],
   rules: {
     "project/no-global-process-runtime": [
       "error",

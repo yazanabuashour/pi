@@ -1,5 +1,10 @@
 import * as NodeFS from "node:fs";
-import { Deferred, Effect, FiberSet } from "effect";
+import {
+  raceTimeout,
+  throwIfAborted,
+  type AbortableOptions,
+  type CleanupTracker,
+} from "./async-control.ts";
 import {
   STOP_TIMEOUT_MS,
   type Entry,
@@ -9,40 +14,20 @@ import {
 import { formatExit } from "./domain.ts";
 import {
   addKillInterest,
-  closeEntryScope,
+  cancelExitCleanup,
   notify,
   pruneSettled,
   releaseKillInterest,
-  settle,
+  runEntryCleanup,
   type ManagerState,
 } from "./manager-state.ts";
 
 export function killEntry(state: ManagerState, entry: Entry) {
-  return Effect.sync(() => {
-    if (entry.snapshot.status !== "running" || entry.snapshot.stopRequested)
-      return;
-    entry.snapshot.stopRequested = true;
-    notify(state, entry.snapshot.id);
-    state.runCleanup(
-      closeEntryScope(entry).pipe(
-        Effect.timeout(STOP_TIMEOUT_MS),
-        Effect.ignore,
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (
-              entry.snapshot.status !== "running" ||
-              entry.settling ||
-              Deferred.isDoneUnsafe(entry.settled)
-            )
-              return;
-            entry.snapshot.cleanupIncomplete ??=
-              "Cleanup ended without observing process exit";
-            settle(state, entry);
-          }),
-        ),
-      ),
-    );
-  });
+  if (entry.snapshot.status !== "running" || entry.snapshot.stopRequested)
+    return;
+  entry.snapshot.stopRequested = true;
+  notify(state, entry.snapshot.id);
+  state.runCleanup(runEntryCleanup(state, entry));
 }
 
 function killReport(
@@ -76,77 +61,65 @@ function killReport(
   });
 }
 
-export function killTerminals(state: ManagerState, ids: ReadonlyArray<string>) {
-  return Effect.suspend(() => {
-    const unique = [...new Set(ids)];
+export async function killTerminals(
+  state: ManagerState,
+  ids: ReadonlyArray<string>,
+  abort?: AbortableOptions,
+): Promise<ReadonlyArray<KillResult>> {
+  throwIfAborted(abort);
+  const unique = [...new Set(ids)];
 
-    const byId = new Map(
-      unique.flatMap((id) => {
-        const entry = state.entries.get(id);
+  const byId = new Map(
+    unique.flatMap((id) => {
+      const entry = state.entries.get(id);
 
-        return entry ? [[entry.snapshot.id, entry] as const] : [];
-      }),
-    );
+      return entry ? [[entry.snapshot.id, entry] as const] : [];
+    }),
+  );
 
-    const running = [...byId.values()].filter(
-      (entry) => entry.snapshot.status === "running",
-    );
+  const running = [...byId.values()].filter(
+    (entry) => entry.snapshot.status === "running",
+  );
 
-    const runningIds = running.map((entry) => entry.snapshot.id);
-    addKillInterest(state, runningIds);
+  const runningIds = running.map((entry) => entry.snapshot.id);
+  addKillInterest(state, runningIds);
 
-    const work = Effect.gen(function* () {
-      yield* Effect.forEach(running, (entry) => killEntry(state, entry), {
-        concurrency: "unbounded",
-      });
-      yield* Effect.forEach(running, (entry) => Deferred.await(entry.settled), {
-        concurrency: "unbounded",
-        discard: true,
-      });
+  try {
+    for (const entry of running) killEntry(state, entry);
 
-      return killReport(state, unique, byId, runningIds);
-    });
+    await Promise.all(running.map((entry) => entry.settled.wait(abort)));
 
-    return work.pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          releaseKillInterest(state, runningIds);
-          pruneSettled(state);
-        }),
-      ),
-    );
-  });
+    return killReport(state, unique, byId, runningIds);
+  } finally {
+    releaseKillInterest(state, runningIds);
+    pruneSettled(state);
+  }
 }
 
-export function disposeTerminals(
+export async function disposeTerminals(
   state: ManagerState,
-  cleanupFibers: FiberSet.FiberSet<unknown, unknown>,
-) {
-  return Effect.gen(function* () {
-    state.disposed = true;
-    const all = [...state.entries.values()];
-    state.entries.clear();
-    yield* Effect.forEach(
-      all,
-      (entry) =>
-        closeEntryScope(entry).pipe(
-          Effect.timeout(STOP_TIMEOUT_MS),
-          Effect.ignore,
-        ),
-      { concurrency: "unbounded" },
-    );
-    yield* FiberSet.awaitEmpty(cleanupFibers).pipe(
-      Effect.timeout(STOP_TIMEOUT_MS),
-      Effect.ignore,
-    );
-    yield* Effect.sync(() => {
-      const dir = state.spillDir;
-      state.spillDir = null;
+  cleanup: CleanupTracker,
+): Promise<void> {
+  state.disposed = true;
+  const all = [...state.entries.values()];
+  state.entries.clear();
 
-      if (dir) NodeFS.rmSync(dir, { recursive: true, force: true });
-      notify(state);
-    });
-  });
+  for (const entry of all) cancelExitCleanup(entry);
+
+  try {
+    await Promise.all(
+      all.map((entry) => raceTimeout(entry.close(), STOP_TIMEOUT_MS)),
+    );
+    await cleanup.awaitAll(STOP_TIMEOUT_MS);
+  } finally {
+    for (const entry of all) cancelExitCleanup(entry);
+
+    const dir = state.spillDir;
+    state.spillDir = null;
+
+    if (dir) NodeFS.rmSync(dir, { recursive: true, force: true });
+    notify(state);
+  }
 }
 
 export function createReadModel(state: ManagerState): TerminalReadModel {
@@ -183,7 +156,7 @@ export function createReadModel(state: ManagerState): TerminalReadModel {
     requestKill: (id) => {
       const entry = state.entries.get(id);
 
-      if (entry) state.runCleanup(killEntry(state, entry).pipe(Effect.ignore));
+      if (entry) killEntry(state, entry);
     },
     setOnSettled: (hook) => {
       state.onSettled = hook;

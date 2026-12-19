@@ -12,10 +12,6 @@ updates:
       - dependency-name: "@oxlint/plugins"
       - dependency-name: "oxlint-tsgolint"
     groups:
-      effect:
-        patterns:
-          - effect
-          - "@effect/*"
       pi-sdk:
         patterns:
           - "@earendil-works/*"

@@ -30,7 +30,7 @@ Both policies are pinned by full commit archive URL in `devDependencies`:
 - `tsconfig.json` extends `@yazanabuashour/tsconfig/node-ts-source.json` from
   [typescript-config-policy](https://github.com/yazanabuashour/typescript-config-policy),
   adding local target, library, types, and source paths.
-- `oxlint.config.ts` extends the default and `effectConfig` exports from
+- `oxlint.config.ts` extends the default export from
   `@yazanabuashour/oxlint-config`
   ([typescript-lint-policy](https://github.com/yazanabuashour/typescript-lint-policy)).
   It exempts `extensions/shared/host-runtime.ts` from

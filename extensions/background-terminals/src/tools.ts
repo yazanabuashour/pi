@@ -19,7 +19,6 @@ import {
   buildStatusResult,
   describeTerminal,
 } from "./prompt.ts";
-import { runTool } from "./runtime.ts";
 import {
   TerminalKillOutputSchema,
   TerminalListOutputSchema,
@@ -33,16 +32,13 @@ import {
 async function startRecorded(
   session: BackgroundTerminalSession,
   options: StartOptions,
-  signal: AbortSignal | undefined,
 ) {
-  const manager = await session.getManager();
-  const runtime = session.getRuntime();
-  signal?.throwIfAborted();
-  const snapshot = await runTool(runtime, manager.start(options));
+  const manager = session.getManager();
+  const snapshot = await manager.start(options);
 
   if (!session.recordStart(snapshot)) {
     try {
-      await runTool(runtime, manager.kill([snapshot.id]));
+      await manager.kill([snapshot.id]);
     } catch (error) {
       console.error(
         "background-terminals: cleanup after lifecycle failure failed",
@@ -93,13 +89,7 @@ function registerStart(pi: ExtensionAPI, session: BackgroundTerminalSession) {
       const title =
         params.title.replace(/\s+/g, " ").trim().slice(0, 80) || "terminal";
 
-      signal?.throwIfAborted();
-
-      const snapshot = await startRecorded(
-        session,
-        { command, title, cwd },
-        signal,
-      );
+      const snapshot = await startRecorded(session, { command, title, cwd });
 
       const details = session.details(snapshot, "started");
 
@@ -125,15 +115,8 @@ function registerStatus(pi: ExtensionAPI, session: BackgroundTerminalSession) {
       ),
     }),
     async execute(_toolCallId, params, signal) {
-      const manager = await session.getManager();
-      let snapshot = manager.view.get(params.id);
-
-      if (!snapshot) {
-        const known = manager.view.list().map((entry) => entry.id);
-        throw new Error(
-          `Unknown terminal id "${params.id}". Known: ${known.join(", ") || "none"}.`,
-        );
-      }
+      const manager = session.getManager();
+      let snapshot = await manager.status(params.id);
 
       const release = params.wait
         ? session.holdResults([snapshot.id])
@@ -141,14 +124,10 @@ function registerStatus(pi: ExtensionAPI, session: BackgroundTerminalSession) {
 
       try {
         if (params.wait) {
-          snapshot = await runTool(
-            session.getRuntime(),
-            manager.wait(snapshot.id),
-            {
-              signal,
-              interruptMessage: "Wait aborted; the terminal was not stopped.",
-            },
-          );
+          snapshot = await manager.wait(snapshot.id, {
+            signal,
+            interruptMessage: "Wait aborted; the terminal was not stopped.",
+          });
         }
 
         if (params.wait || snapshot.status !== "running")
@@ -176,7 +155,7 @@ function registerList(pi: ExtensionAPI, session: BackgroundTerminalSession) {
     outputSchema: TerminalListOutputSchema,
     parameters: Type.Object({}),
     async execute() {
-      const manager = await session.getManager();
+      const manager = session.getManager();
       const terminals = manager.view.list();
 
       const text =
@@ -184,18 +163,22 @@ function registerList(pi: ExtensionAPI, session: BackgroundTerminalSession) {
           ? "No background terminals."
           : terminals.map((snapshot) => describeTerminal(snapshot)).join("\n");
 
+      const terminalDetails: ReturnType<
+        BackgroundTerminalSession["details"]
+      >[] = [];
+
+      const summaries: ReturnType<typeof terminalSummary>[] = [];
+
+      for (const snapshot of terminals) {
+        const detail = session.details(snapshot, "snapshot");
+        terminalDetails.push(detail);
+        summaries.push(terminalSummary(snapshot, detail));
+      }
+
       return {
         content: [{ type: "text", text }],
-        details: {
-          terminals: terminals.map((snapshot) =>
-            session.details(snapshot, "snapshot"),
-          ),
-        },
-        structuredContent: {
-          terminals: terminals.map((snapshot) =>
-            terminalSummary(snapshot, session.details(snapshot, "snapshot")),
-          ),
-        },
+        details: { terminals: terminalDetails },
+        structuredContent: { terminals: summaries },
       };
     },
   });
@@ -213,7 +196,7 @@ function registerKill(pi: ExtensionAPI, session: BackgroundTerminalSession) {
       }),
     }),
     async execute(_toolCallId, params, signal) {
-      const manager = await session.getManager();
+      const manager = session.getManager();
       const ids = [...new Set(params.ids)];
 
       if (ids.length === 0)
@@ -230,7 +213,7 @@ function registerKill(pi: ExtensionAPI, session: BackgroundTerminalSession) {
       const release = session.holdResults(ids);
 
       try {
-        const report = await runTool(session.getRuntime(), manager.kill(ids), {
+        const report = await manager.kill(ids, {
           signal,
           interruptMessage:
             "Kill wait aborted; termination continues in the background.",

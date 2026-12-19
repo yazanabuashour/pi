@@ -1,5 +1,4 @@
 import * as NodeChildProcess from "node:child_process";
-import { Effect } from "effect";
 import { hostPlatform } from "../../shared/host-runtime.ts";
 import { FORCE_KILL_AFTER_MS } from "./manager-contract.ts";
 
@@ -71,45 +70,37 @@ function killTree(
 function awaitChildClose(
   child: NodeChildProcess.ChildProcess,
   closed: () => boolean,
-) {
-  return Effect.callback<void>((resume) => {
-    if (closed()) {
-      resume(Effect.void);
+  timeoutMs: number,
+): Promise<void> {
+  if (closed()) return Promise.resolve();
 
-      return;
-    }
+  return new Promise<void>((resolve) => {
+    let done = false;
 
-    const onClose = () => resume(Effect.void);
-    child.once("close", onClose);
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      child.off("close", finish);
+      resolve();
+    };
 
-    return Effect.sync(() => child.off("close", onClose));
+    const timer = setTimeout(finish, timeoutMs);
+    child.once("close", finish);
   });
 }
 
-export function terminateChild(
+export async function terminateChild(
   child: NodeChildProcess.ChildProcess,
   closed: () => boolean,
   onSignal: () => void,
-) {
-  return Effect.suspend(() => {
-    if (closed()) return Effect.void;
+): Promise<void> {
+  if (closed()) return;
+  onSignal();
+  killTree(child, "SIGTERM");
+  await awaitChildClose(child, closed, FORCE_KILL_AFTER_MS);
 
-    return Effect.gen(function* () {
-      yield* Effect.sync(() => {
-        onSignal();
-        killTree(child, "SIGTERM");
-      });
-      yield* awaitChildClose(child, closed).pipe(
-        Effect.timeout(FORCE_KILL_AFTER_MS),
-        Effect.ignore,
-      );
-
-      if (closed()) return;
-      yield* Effect.sync(() => killTree(child, "SIGKILL"));
-      yield* awaitChildClose(child, closed).pipe(
-        Effect.timeout(500),
-        Effect.ignore,
-      );
-    });
-  });
+  if (closed()) return;
+  killTree(child, "SIGKILL");
+  await awaitChildClose(child, closed, 500);
 }

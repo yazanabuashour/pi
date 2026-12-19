@@ -13,13 +13,18 @@ import {
   type BackgroundTerminalDetailsV1,
   type TerminalSnapshot,
 } from "./domain.ts";
-import { TerminalManager, type TerminalManagerService } from "./manager.ts";
-import { buildTerminalResultMessage } from "./prompt.ts";
+import {
+  createTerminalManager,
+  type TerminalManagerService,
+} from "./manager.ts";
+import {
+  buildTerminalResultMessage,
+  freezeCompletionSnapshot,
+} from "./prompt.ts";
 import { createDeferredResultDelivery } from "../../shared/result-delivery.ts";
-import { createTerminalRuntime, type TerminalRuntime } from "./runtime.ts";
 import { clearRunningWidget, setRunningWidget } from "./widget.ts";
 import {
-  disposeSessionRuntime,
+  disposeSessionManager,
   reportShutdownFailure,
   shutdownSnapshot,
   stopSessionTerminals,
@@ -32,8 +37,8 @@ interface LifecycleEntry {
 
 export class BackgroundTerminalSession {
   private runtimeId = NodeCrypto.randomBytes(6).toString("hex");
-  private runtime: TerminalRuntime | undefined;
-  private managerPromise: Promise<TerminalManagerService> | undefined;
+  private manager: TerminalManagerService | undefined;
+  private shutdownPromise: Promise<void> | undefined;
   private sessionContext: ExtensionContext | undefined;
   private ui: ExtensionUIContext | undefined;
   private unsubStatus: (() => void) | undefined;
@@ -59,33 +64,21 @@ export class BackgroundTerminalSession {
     pi.on("session_shutdown", (event) => this.shutdown(event.reason));
   }
 
-  getRuntime() {
-    return (this.runtime ??= createTerminalRuntime());
-  }
-
-  async getManager() {
+  getManager() {
     if (this.closing)
       throw new Error("Background terminal session is shutting down.");
-    const owningRuntime = this.getRuntime();
+
+    if (this.manager) return this.manager;
+
     const runtimeId = this.runtimeId;
-    this.managerPromise ??= owningRuntime
-      .runPromise(TerminalManager)
-      .then((manager) => {
-        manager.view.setOnSettled((snapshot) => {
-          if (this.runtimeId === runtimeId) this.onSettled(snapshot);
-        });
-        this.unsubStatus?.();
-        this.unsubStatus = manager.view.subscribe(() =>
-          this.updateWidget(manager),
-        );
-        this.updateWidget(manager);
-
-        return manager;
-      });
-    const manager = await this.managerPromise;
-
-    if (this.closing)
-      throw new Error("Background terminal session is shutting down.");
+    const manager = createTerminalManager();
+    manager.view.setOnSettled((snapshot) => {
+      if (this.runtimeId === runtimeId) this.onSettled(snapshot);
+    });
+    this.unsubStatus?.();
+    this.unsubStatus = manager.view.subscribe(() => this.updateWidget(manager));
+    this.updateWidget(manager);
+    this.manager = manager;
 
     return manager;
   }
@@ -131,9 +124,11 @@ export class BackgroundTerminalSession {
     if (!this.ui) return;
 
     try {
-      const running = manager.view
-        .list()
-        .filter((snapshot) => snapshot.status === "running").length;
+      let running = 0;
+
+      for (const snapshot of manager.view.list()) {
+        if (snapshot.status === "running") running++;
+      }
 
       if (running === this.widgetRunning) return;
       this.widgetRunning = running;
@@ -274,11 +269,7 @@ export class BackgroundTerminalSession {
 
     if (this.closing) return;
 
-    this.resultDelivery.defer({
-      ...snapshot,
-      stdout: { ...snapshot.stdout },
-      stderr: { ...snapshot.stderr },
-    });
+    this.resultDelivery.defer(freezeCompletionSnapshot(snapshot));
 
     if (this.sessionContext?.isIdle()) this.flushResults(true);
   }
@@ -336,26 +327,31 @@ export class BackgroundTerminalSession {
     return unpersisted;
   }
 
-  private async shutdown(reason: string) {
+  private async runShutdown(reason: string) {
     this.closing = true;
     this.shutdownReason = reason;
     this.resultDelivery.clear();
-    let manager: TerminalManagerService | undefined;
+    const manager = this.manager;
+    this.manager = undefined;
+    const snapshots = await stopSessionTerminals(manager);
+    const disposalFailure = await disposeSessionManager(manager);
 
-    try {
-      manager = this.managerPromise ? await this.managerPromise : undefined;
-    } catch (error) {
-      console.error("background-terminals: manager startup failed", error);
-    }
-
-    const snapshots = await stopSessionTerminals(manager, this.runtime);
-    const closingRuntime = this.runtime;
-    this.runtime = undefined;
-    this.managerPromise = undefined;
-    const disposalFailure = await disposeSessionRuntime(closingRuntime);
     const incomplete = this.recordShutdown(manager, snapshots, disposalFailure);
+
     manager?.view.setOnSettled(undefined);
     const unpersisted = this.resetAfterShutdown();
     reportShutdownFailure(incomplete, disposalFailure, unpersisted);
+  }
+
+  private shutdown(reason: string) {
+    if (this.shutdownPromise) return this.shutdownPromise;
+
+    const tracked = this.runShutdown(reason).finally(() => {
+      if (this.shutdownPromise === tracked) this.shutdownPromise = undefined;
+    });
+
+    this.shutdownPromise = tracked;
+
+    return tracked;
   }
 }

@@ -6,9 +6,9 @@ import {
   formatSize,
   truncateTail,
 } from "@earendil-works/pi-coding-agent";
-import { Match } from "effect";
 import { formatElapsed, formatExit, type TerminalSnapshot } from "./domain.ts";
 import { MAX_RUNNING, type KillResult } from "./manager.ts";
+import { freezeOutputTail, outputTail } from "./output.ts";
 
 /** bg_status stdout tail. */
 export const STATUS_STDOUT_MAX = 16 * 1024;
@@ -105,10 +105,16 @@ function outputSection(
 ) {
   if (view.totalBytes === 0) return `${label}: (empty)`;
 
-  const truncation = truncateTail(view.text, {
-    maxBytes: Math.min(maxBytes, DEFAULT_MAX_BYTES),
-    maxLines: Math.min(maxLines, DEFAULT_MAX_LINES),
-  });
+  const clampedBytes = Math.min(maxBytes, DEFAULT_MAX_BYTES);
+  const clampedLines = Math.min(maxLines, DEFAULT_MAX_LINES);
+
+  const truncation = truncateTail(
+    outputTail(view, clampedBytes, clampedLines),
+    {
+      maxBytes: clampedBytes,
+      maxLines: clampedLines,
+    },
+  );
 
   let text = `${label}:\n${truncation.content}`;
   const shownBytes = truncation.outputBytes;
@@ -134,13 +140,40 @@ export function buildStatusResult(snap: TerminalSnapshot) {
   return text;
 }
 
+/** Freeze only the bounded completion tails needed for deferred result delivery. */
+export function freezeCompletionSnapshot(
+  snapshot: TerminalSnapshot,
+): TerminalSnapshot {
+  return {
+    ...snapshot,
+    stdout: freezeOutputTail(
+      snapshot.stdout,
+      RESULT_STDOUT_MAX,
+      RESULT_STDOUT_MAX_LINES,
+    ),
+    stderr: freezeOutputTail(
+      snapshot.stderr,
+      RESULT_STDERR_MAX,
+      RESULT_STDERR_MAX_LINES,
+    ),
+  };
+}
+
+function formatSettlementHow(snap: TerminalSnapshot) {
+  switch (snap.status) {
+    case "running":
+      return "has no observed exit";
+    case "killed":
+      return "was killed";
+    case "done":
+    case "failed":
+      return `exited (${formatExit(snap)})`;
+  }
+}
+
 /** The async completion follow-up injected into the model's context. */
 export function buildTerminalResultMessage(snap: TerminalSnapshot) {
-  const how = Match.value(snap.status).pipe(
-    Match.when("running", () => "has no observed exit"),
-    Match.when("killed", () => "was killed"),
-    Match.orElse(() => `exited (${formatExit(snap)})`),
-  );
+  const how = formatSettlementHow(snap);
 
   let text = `Background terminal ${snap.id} "${snap.title}" ${how} after ${formatElapsed(snap)}.`;
 

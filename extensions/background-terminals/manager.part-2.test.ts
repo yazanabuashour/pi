@@ -10,8 +10,6 @@ import NodeTest from "node:test";
 import * as NodeTimersPromises from "node:timers/promises";
 import { hostPlatform } from "../shared/host-runtime.ts";
 
-import { Effect } from "effect";
-
 import {
   cwd,
   nodeCmd,
@@ -19,42 +17,31 @@ import {
   processGone,
   withManager,
 } from "./manager.test-support.ts";
-import { runTool } from "./src/runtime.ts";
 
 await NodeTest(
   "concurrent overlapping multi-id kills observe each settlement exactly once",
   async () => {
-    await withManager(async (manager, runtime) => {
+    await withManager(async (manager) => {
       const settled: Array<{ id: string }> = [];
       manager.view.setOnSettled((snap) => settled.push({ id: snap.id }));
 
-      const [first, second] = await runTool(
-        runtime,
-        Effect.forEach(
-          ["first", "second"],
-          (title) =>
-            manager.start({
-              command: nodeCmd("setInterval(() => {}, 1000)"),
-              title,
-              cwd,
-            }),
-          { concurrency: "unbounded" },
+      const [first, second] = await Promise.all(
+        ["first", "second"].map((title) =>
+          manager.start({
+            command: nodeCmd("setInterval(() => {}, 1000)"),
+            title,
+            cwd,
+          }),
         ),
       );
 
       NodeAssert.ok(first);
       NodeAssert.ok(second);
 
-      const reports = await runTool(
-        runtime,
-        Effect.all(
-          [
-            manager.kill([first.id, second.id, first.id]),
-            manager.kill([second.id, first.id]),
-          ],
-          { concurrency: "unbounded" },
-        ),
-      );
+      const reports = await Promise.all([
+        manager.kill([first.id, second.id, first.id]),
+        manager.kill([second.id, first.id]),
+      ]);
 
       NodeAssert.deepEqual(
         reports.map((report) => report.map((entry) => entry.id)),
@@ -78,22 +65,19 @@ await NodeTest(
   "kill terminates descendants that remain in the process group",
   { skip: hostPlatform === "win32" },
   async () => {
-    await withManager(async (manager, runtime) => {
+    await withManager(async (manager) => {
       const sentinelDir = NodeFS.mkdtempSync(
         NodePath.join(NodeOS.tmpdir(), "bt-tree-test-"),
       );
 
       const sentinel = NodePath.join(sentinelDir, "heartbeat");
 
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          // Keep the shell alive so its background child remains in the process group.
-          command: `node -e 'const fs = require("node:fs"); const file = ${JSON.stringify(sentinel)}; let n = 0; fs.writeFileSync(file, String(n)); setInterval(() => fs.writeFileSync(file, String(++n)), 25)' & echo "child:$!"; wait`,
-          title: "tree",
-          cwd,
-        }),
-      );
+      const snap = await manager.start({
+        // Keep the shell alive so its background child remains in the process group.
+        command: `node -e 'const fs = require("node:fs"); const file = ${JSON.stringify(sentinel)}; let n = 0; fs.writeFileSync(file, String(n)); setInterval(() => fs.writeFileSync(file, String(++n)), 25)' & echo "child:$!"; wait`,
+        title: "tree",
+        cwd,
+      });
 
       // Wait for the grandchild pid line.
       NodeAssert.ok(
@@ -119,7 +103,7 @@ await NodeTest(
         "heartbeat belongs to the live grandchild",
       );
 
-      await runTool(runtime, manager.kill([snap.id]));
+      await manager.kill([snap.id]);
       NodeAssert.ok(
         await pollUntil(() => processGone(grandchild)),
         "grandchild process is gone after group kill",
@@ -140,15 +124,12 @@ await NodeTest(
   "a shell exit with inherited pipes open settles naturally and reaps descendants",
   { skip: hostPlatform === "win32" },
   async () => {
-    await withManager(async (manager, runtime) => {
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: `node -e "setInterval(()=>{},1e3)" & echo "child:$!"; exit 0`,
-          title: "exited-shell",
-          cwd,
-        }),
-      );
+    await withManager(async (manager) => {
+      const snap = await manager.start({
+        command: `node -e "setInterval(()=>{},1e3)" & echo "child:$!"; exit 0`,
+        title: "exited-shell",
+        cwd,
+      });
 
       NodeAssert.ok(
         await pollUntil(() =>

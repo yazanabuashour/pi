@@ -1,8 +1,8 @@
+import { raceTimeout } from "./async-control.ts";
 import {
   TERMINAL_SHUTDOWN_TIMEOUT_MS,
   type TerminalManagerService,
 } from "./manager.ts";
-import { runTool, type TerminalRuntime } from "./runtime.ts";
 import type { TerminalSnapshot } from "./domain.ts";
 
 export function shutdownSnapshot(
@@ -43,7 +43,6 @@ export function reportShutdownFailure(
 
 export async function stopSessionTerminals(
   manager: TerminalManagerService | undefined,
-  runtime: TerminalRuntime | undefined,
 ) {
   const snapshots = manager?.view.beginShutdown() ?? [];
 
@@ -51,9 +50,9 @@ export async function stopSessionTerminals(
     .filter((snapshot) => snapshot.status === "running")
     .map((snapshot) => snapshot.id);
 
-  if (manager && runtime && ids.length > 0) {
+  if (manager && ids.length > 0) {
     try {
-      await runTool(runtime, manager.kill(ids), {
+      await manager.kill(ids, {
         signal: AbortSignal.timeout(TERMINAL_SHUTDOWN_TIMEOUT_MS),
         interruptMessage:
           "Terminal shutdown deadline reached; runtime disposal will attempt remaining cleanup.",
@@ -66,33 +65,23 @@ export async function stopSessionTerminals(
   return snapshots;
 }
 
-export async function disposeSessionRuntime(
-  runtime: TerminalRuntime | undefined,
+export async function disposeSessionManager(
+  manager: TerminalManagerService | undefined,
 ) {
-  if (!runtime) return undefined;
-  let deadline: ReturnType<typeof setTimeout> | undefined;
+  if (!manager) return undefined;
 
   try {
-    // Promise.race retains a rejection observer if disposal outlives the wait.
-    await Promise.race([
-      runtime.dispose(),
-      new Promise<never>((_resolve, reject) => {
-        deadline = setTimeout(
-          () =>
-            reject(
-              new Error(
-                "Runtime disposal deadline reached; cleanup is still unconfirmed",
-              ),
-            ),
-          TERMINAL_SHUTDOWN_TIMEOUT_MS,
-        );
-      }),
-    ]);
+    const result = await raceTimeout(
+      manager.disposeAll(),
+      TERMINAL_SHUTDOWN_TIMEOUT_MS,
+    );
+
+    if (result.timedOut) {
+      return "Runtime disposal failed: Runtime disposal deadline reached; cleanup is still unconfirmed";
+    }
 
     return undefined;
   } catch (error) {
     return `Runtime disposal failed: ${error instanceof Error ? error.message : String(error)}`;
-  } finally {
-    if (deadline !== undefined) clearTimeout(deadline);
   }
 }

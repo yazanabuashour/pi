@@ -1,11 +1,12 @@
 import * as NodeChildProcess from "node:child_process";
 import type * as NodeFS from "node:fs";
-import { Deferred, Effect, Scope } from "effect";
 import { hostPlatform } from "../../shared/host-runtime.ts";
+import { createDeferred } from "./async-control.ts";
 import {
   MAX_RUNNING,
   RETAINED_PER_STREAM,
   SETTLE_GRACE_MS,
+  bounded,
   boundedError,
   type Entry,
   type MutableSnapshot,
@@ -14,8 +15,9 @@ import {
 import { shellInvocation, terminateChild } from "./manager-process.ts";
 import { createSpill, flushSpillStreams } from "./manager-spill.ts";
 import {
-  closeEntryScope,
+  cancelExitCleanup,
   notify,
+  notifyOutput,
   runningCount,
   scheduleExitCleanup,
   settle,
@@ -25,26 +27,16 @@ import {
 import { ConcurrencyLimitError, SpawnError } from "./domain.ts";
 import { OutputBuffer } from "./output.ts";
 
-function reserveStart(state: ManagerState) {
-  return Effect.suspend(
-    (): Effect.Effect<void, SpawnError | ConcurrencyLimitError> => {
-      if (state.disposed) {
-        return new SpawnError({
-          message: "Background terminal manager is shutting down.",
-        });
-      }
+function checkAdmission(state: ManagerState) {
+  if (state.disposed) {
+    throw new SpawnError("Background terminal manager is shutting down.");
+  }
 
-      if (runningCount(state) + state.reserved >= MAX_RUNNING) {
-        return new ConcurrencyLimitError({
-          message: `Max ${MAX_RUNNING} background terminals can run concurrently. Stop one with bg_kill before starting another.`,
-        });
-      }
-
-      state.reserved++;
-
-      return Effect.void;
-    },
-  );
+  if (runningCount(state) >= MAX_RUNNING) {
+    throw new ConcurrencyLimitError(
+      `Max ${MAX_RUNNING} background terminals can run concurrently. Stop one with bg_kill before starting another.`,
+    );
+  }
 }
 
 function spawnChild(options: StartOptions) {
@@ -56,16 +48,16 @@ function spawnChild(options: StartOptions) {
       return { file: shell, args };
     })();
 
-  return Effect.try({
-    try: () =>
-      NodeChildProcess.spawn(invocation.file, [...invocation.args], {
-        cwd: options.cwd,
-        env: options.env ?? process.env,
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: hostPlatform !== "win32",
-      }),
-    catch: (error) => new SpawnError({ message: boundedError(error) }),
-  });
+  try {
+    return NodeChildProcess.spawn(invocation.file, [...invocation.args], {
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: hostPlatform !== "win32",
+    });
+  } catch (error) {
+    throw new SpawnError(boundedError(error), { cause: error });
+  }
 }
 
 function createBuffers(
@@ -83,80 +75,139 @@ function createBuffers(
     child.stderr?.resume(),
   );
 
-  const stdoutBuf = new OutputBuffer(RETAINED_PER_STREAM, stdoutSpill?.write);
+  const stdoutBuf = new OutputBuffer<string | Buffer>(
+    RETAINED_PER_STREAM,
+    stdoutSpill?.write,
+  );
 
-  const stderrBuf = new OutputBuffer(RETAINED_PER_STREAM, stderrSpill?.write);
+  const stderrBuf = new OutputBuffer<string | Buffer>(
+    RETAINED_PER_STREAM,
+    stderrSpill?.write,
+  );
+
   stdoutBuf.spillPath = stdoutSpill?.spillPath;
   stderrBuf.spillPath = stderrSpill?.spillPath;
 
   return { stdoutBuf, stderrBuf, stdoutSpill, stderrSpill };
 }
 
+async function forceSettlement(state: ManagerState, entry: Entry) {
+  if (entry.snapshot.status !== "running" || entry.settling) return;
+
+  if (!entry.exited && entry.settled.done) {
+    await flushSpillStreams(entry);
+
+    return;
+  }
+
+  if (!entry.stdioClosed) {
+    entry.stdioCleanupIncomplete = true;
+    entry.snapshot.cleanupIncomplete = entry.exited
+      ? "Process exit observed, but stdio did not close; output may be incomplete"
+      : "Process exit was not observed after termination; stdio remains open";
+    entry.snapshot.errorText ??=
+      "Output capture closed before stdio; output may be incomplete";
+    entry.stdoutBuf.spillPath = undefined;
+    entry.stderrBuf.spillPath = undefined;
+  }
+
+  entry.settling = true;
+
+  try {
+    await flushSpillStreams(entry);
+  } finally {
+    settle(state, entry);
+  }
+}
+
+async function runEntryClose(state: ManagerState, entry: Entry): Promise<void> {
+  try {
+    await terminateChild(
+      entry.child,
+      () => entry.stdioClosed,
+      () => {
+        entry.snapshot.stopRequested = true;
+        notify(state, entry.snapshot.id);
+      },
+    );
+
+    if (entry.snapshot.status === "running") {
+      await entry.settled.waitTimeout(SETTLE_GRACE_MS);
+    }
+
+    await forceSettlement(state, entry);
+  } catch (error) {
+    entry.stdioCleanupIncomplete = false;
+    entry.snapshot.cleanupIncomplete = bounded(
+      `Terminal scope cleanup failed: ${boundedError(error)}`,
+    );
+  }
+}
+
 function createEntry(
   state: ManagerState,
   options: StartOptions,
   child: NodeChildProcess.ChildProcess,
-) {
-  return Effect.gen(function* () {
-    const id = `bt-${++state.counter}`;
+): Entry {
+  const id = `bt-${++state.counter}`;
+  const buffers = createBuffers(state, child, id);
 
-    const buffers = createBuffers(state, child, id);
+  const snapshot: MutableSnapshot = {
+    id,
+    command: options.command,
+    title: options.title,
+    cwd: options.cwd,
+    status: "running",
+    createdAt: Date.now(),
+    stdout: buffers.stdoutBuf.liveView,
+    stderr: buffers.stderrBuf.liveView,
+  };
 
-    const snapshot: MutableSnapshot = {
-      id,
-      command: options.command,
-      title: options.title,
-      cwd: options.cwd,
-      status: "running",
-      createdAt: Date.now(),
-      get stdout() {
-        return buffers.stdoutBuf.view();
-      },
-      get stderr() {
-        return buffers.stderrBuf.view();
-      },
-    };
+  if (child.pid !== undefined) snapshot.pid = child.pid;
 
-    if (child.pid !== undefined) snapshot.pid = child.pid;
+  const spillStreams = [
+    buffers.stdoutSpill?.file,
+    buffers.stderrSpill?.file,
+  ].filter((file): file is NodeFS.WriteStream => file !== undefined);
 
-    const scope = yield* Scope.make();
-    const settled = yield* Deferred.make<void>();
+  let closing: Promise<void> | undefined;
 
-    const spillStreams = [
-      buffers.stdoutSpill?.file,
-      buffers.stderrSpill?.file,
-    ].filter((file): file is NodeFS.WriteStream => file !== undefined);
+  const entry: Entry = {
+    snapshot,
+    child,
+    close() {
+      if (!closing) {
+        closing = runEntryClose(state, entry);
+        state.runCleanup(closing);
+      }
 
-    return {
-      snapshot,
-      child,
-      scope,
-      stdoutBuf: buffers.stdoutBuf,
-      stderrBuf: buffers.stderrBuf,
-      spillStreams,
-      processErrored: false,
-      exited: false,
-      stopRequestedBeforeExit: false,
-      stdioClosed: false,
-      stdioCleanupIncomplete: false,
-      settling: false,
-      exitCleanupStarted: false,
-      settled,
-    } satisfies Entry;
-  });
+      return closing;
+    },
+    stdoutBuf: buffers.stdoutBuf,
+    stderrBuf: buffers.stderrBuf,
+    spillStreams,
+    processErrored: false,
+    exited: false,
+    stopRequestedBeforeExit: false,
+    stdioClosed: false,
+    stdioCleanupIncomplete: false,
+    settling: false,
+    exitCleanupStarted: false,
+    settled: createDeferred(),
+  };
+
+  return entry;
 }
 
 function wireOutput(state: ManagerState, entry: Entry) {
   const { child, snapshot, stdoutBuf, stderrBuf } = entry;
-  child.stdout?.setEncoding("utf8");
-  child.stdout?.on("data", (chunk: string) => {
+  child.stdout?.on("data", (chunk: Buffer | string) => {
     if (!stdoutBuf.push(chunk)) child.stdout?.pause();
-    notify(state, snapshot.id);
+    notifyOutput(state, snapshot.id);
   });
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => {
+  child.stderr?.on("data", (chunk: Buffer | string) => {
     if (!stderrBuf.push(chunk)) child.stderr?.pause();
-    notify(state, snapshot.id);
+    notifyOutput(state, snapshot.id);
   });
 }
 
@@ -185,7 +236,7 @@ function wireLifecycle(state: ManagerState, entry: Entry) {
     if (signal !== null) snapshot.signal = signal;
 
     // Bounded cleanup may already have closed the scope without observing exit.
-    if (Deferred.isDoneUnsafe(entry.settled)) settleAfterFlush(state, entry);
+    if (entry.settled.done) settleAfterFlush(state, entry);
     else scheduleExitCleanup(state, entry);
   });
   child.once("close", (code, signal) => {
@@ -193,6 +244,9 @@ function wireLifecycle(state: ManagerState, entry: Entry) {
       entry.stopRequestedBeforeExit = snapshot.stopRequested === true;
     entry.exited = true;
     entry.stdioClosed = true;
+    cancelExitCleanup(entry);
+    entry.stdoutBuf.seal();
+    entry.stderrBuf.seal();
 
     if (entry.stdioCleanupIncomplete) {
       entry.stdioCleanupIncomplete = false;
@@ -214,89 +268,17 @@ function wireLifecycle(state: ManagerState, entry: Entry) {
   });
 }
 
-function forceSettlement(state: ManagerState, entry: Entry) {
-  return Effect.gen(function* () {
-    if (entry.snapshot.status !== "running" || entry.settling) return;
+export async function startTerminal(
+  state: ManagerState,
+  options: StartOptions,
+) {
+  checkAdmission(state);
+  const child = spawnChild(options);
+  const entry = createEntry(state, options, child);
+  wireOutput(state, entry);
+  wireLifecycle(state, entry);
+  state.entries.set(entry.snapshot.id, entry);
+  notify(state, entry.snapshot.id);
 
-    if (!entry.stdioClosed) {
-      entry.stdioCleanupIncomplete = true;
-      entry.snapshot.cleanupIncomplete = entry.exited
-        ? "Process exit observed, but stdio did not close; output may be incomplete"
-        : "Process exit was not observed after termination; stdio remains open";
-      entry.snapshot.errorText ??=
-        "Output capture closed before stdio; output may be incomplete";
-      entry.stdoutBuf.spillPath = undefined;
-      entry.stderrBuf.spillPath = undefined;
-    }
-
-    entry.settling = true;
-    yield* flushSpillStreams(entry);
-    settle(state, entry);
-  });
-}
-
-function installFinalizer(state: ManagerState, entry: Entry) {
-  const finalizer = Effect.gen(function* () {
-    yield* terminateChild(
-      entry.child,
-      () => entry.stdioClosed,
-      () => {
-        entry.snapshot.stopRequested = true;
-        notify(state, entry.snapshot.id);
-      },
-    );
-
-    if (entry.snapshot.status === "running") {
-      yield* Deferred.await(entry.settled).pipe(
-        Effect.timeout(SETTLE_GRACE_MS),
-        Effect.ignore,
-      );
-    }
-
-    yield* forceSettlement(state, entry);
-  });
-
-  return Scope.provide(
-    Effect.addFinalizer(() => finalizer),
-    entry.scope,
-  );
-}
-
-function startReserved(state: ManagerState, options: StartOptions) {
-  return Effect.gen(function* () {
-    const child = yield* spawnChild(options);
-    const entry = yield* createEntry(state, options, child);
-    wireOutput(state, entry);
-    wireLifecycle(state, entry);
-    yield* installFinalizer(state, entry);
-
-    if (state.disposed) {
-      yield* closeEntryScope(entry);
-
-      return yield* new SpawnError({
-        message: "Background terminal manager shut down while starting.",
-      });
-    }
-
-    state.entries.set(entry.snapshot.id, entry);
-    notify(state, entry.snapshot.id);
-
-    return entry.snapshot;
-  });
-}
-
-export function startTerminal(state: ManagerState, options: StartOptions) {
-  return Effect.gen(function* () {
-    yield* reserveStart(state);
-
-    return yield* startReserved(state, options).pipe(
-      Effect.uninterruptible,
-      Effect.ensuring(
-        Effect.sync(() => {
-          state.reserved--;
-          notify(state);
-        }),
-      ),
-    );
-  });
+  return entry.snapshot;
 }

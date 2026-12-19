@@ -25,9 +25,7 @@
     ],
     "skills": []
   },
-  "dependencies": {
-    "effect": "4.1.4"
-  },
+  "dependencies": {},
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",

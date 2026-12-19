@@ -186,7 +186,7 @@ export class TerminalDetailView implements Component {
     const buffer = this.stream === "stdout" ? snap.stdout : snap.stderr;
 
     const output = this.lineCache.get(
-      buffer.text,
+      () => buffer.text,
       buffer.totalBytes,
       width - 2,
     );

@@ -1,6 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 import NodeTest from "node:test";
-import { OutputBuffer } from "./src/output.ts";
+import { truncateTail } from "@earendil-works/pi-coding-agent";
+import { OutputBuffer, outputTail } from "./src/output.ts";
 
 await NodeTest("push/view roundtrip preserves text and counts bytes", () => {
   const buf = new OutputBuffer(1024);
@@ -108,5 +109,111 @@ await NodeTest(
     buf.push("cccc");
     NodeAssert.deepEqual(spilled, ["aaaa", "bbbb", "cccc"]);
     NodeAssert.equal(buf.view().text, "cccc");
+  },
+);
+
+await NodeTest(
+  "wrapped ring resize, sealed liveView, split UTF-8 Buffer trim, and tail parity stay consistent",
+  () => {
+    const assertTailParity = (
+      buf: OutputBuffer<string> | OutputBuffer<string | Buffer>,
+      maxBytes: number,
+      maxLines: number,
+    ) => {
+      const viaTail = truncateTail(
+        outputTail(buf.liveView, maxBytes, maxLines),
+        { maxBytes, maxLines },
+      );
+
+      const viaFull = truncateTail(buf.view().text, { maxBytes, maxLines });
+      NodeAssert.equal(viaTail.content, viaFull.content);
+      NodeAssert.equal(viaTail.outputBytes, viaFull.outputBytes);
+      NodeAssert.equal(viaTail.truncated, viaFull.truncated);
+    };
+
+    // 35 pushes of 3-byte chunks leave head=13, size=6 wrapped across 16-slot ring.
+    const wrapped = new OutputBuffer(20);
+
+    for (let index = 0; index < 35; index++) {
+      wrapped.push(`${String(index).padStart(2, "0")}\n`);
+    }
+
+    NodeAssert.equal(wrapped.liveView.totalBytes, 105);
+    NodeAssert.equal(wrapped.liveView.truncatedBytes, 87);
+    assertTailParity(wrapped, 9, 2);
+    NodeAssert.equal(wrapped.liveView.text, "29\n30\n31\n32\n33\n34\n");
+
+    // Trigger ring growth while head > 0, then verify reads after sealed compaction.
+    const resized = new OutputBuffer(20);
+    resized.push("aaaaaaaaaa");
+    resized.push("bbbbbbbbbb");
+    resized.push("cc");
+
+    for (let index = 0; index < 18; index++) {
+      resized.push(String.fromCharCode(65 + index));
+    }
+
+    resized.seal();
+    NodeAssert.equal(resized.liveView.text, "ccABCDEFGHIJKLMNOPQR");
+    assertTailParity(resized, 6, 2);
+    NodeAssert.equal(resized.liveView.text, "ccABCDEFGHIJKLMNOPQR");
+
+    // Multi-byte Buffer partial-chunk continuation trim and oversized Buffer trim.
+    const partial = new OutputBuffer<string | Buffer>(4);
+    partial.push(Buffer.from("éé", "utf8").subarray(0, 3));
+    partial.push(
+      Buffer.concat([
+        Buffer.from("é", "utf8").subarray(1),
+        Buffer.from("xy", "utf8"),
+      ]),
+    );
+    NodeAssert.equal(partial.view().totalBytes, 6);
+    NodeAssert.equal(partial.view().truncatedBytes, 4);
+    NodeAssert.equal(partial.view().text, "xy");
+
+    const oversized = new OutputBuffer<string | Buffer>(5);
+    oversized.push(Buffer.from("ééééé", "utf8"));
+    NodeAssert.equal(oversized.view().totalBytes, 10);
+    NodeAssert.equal(oversized.view().truncatedBytes, 6);
+    NodeAssert.equal(oversized.view().text, "éé");
+
+    // Buffer tail parity on blank trailing lines and giant multibyte single-line cuts.
+    for (const payload of [
+      `x${" ".repeat(200)}\n\n`,
+      "😀".repeat(60),
+      Array.from({ length: 50 }, (_, idx) => `line-${idx}-é`).join("\n"),
+    ]) {
+      const buf = new OutputBuffer<string | Buffer>(4096);
+      const raw = Buffer.from(payload, "utf8");
+
+      for (let offset = 0; offset < raw.length; offset += 17) {
+        buf.push(raw.subarray(offset, offset + 17));
+      }
+
+      assertTailParity(buf, 64, 5);
+    }
+
+    // Non-UTF-8 continuation runs must stay bounded and preserve tail parity.
+    const binary = new OutputBuffer<string | Buffer>(100);
+    binary.push(
+      Buffer.concat([
+        Buffer.from("A"),
+        Buffer.alloc(20, 0xa3),
+        Buffer.from("B"),
+      ]),
+    );
+    assertTailParity(binary, 10, 10);
+
+    const binaryOversized = new OutputBuffer<string | Buffer>(100);
+    binaryOversized.push(Buffer.alloc(200, 0xa3));
+    NodeAssert.equal(binaryOversized.view().truncatedBytes, 103);
+    NodeAssert.ok(binaryOversized.view().text.length > 0);
+
+    // Mixed Buffer + string decoding flushes incomplete bytes before strings.
+    const mixed = new OutputBuffer<string | Buffer>(64);
+    mixed.push(Buffer.from([0xe4, 0xb8]));
+    mixed.push("hello");
+    mixed.push(Buffer.from([0xad]));
+    NodeAssert.equal(mixed.view().text, "\ufffdhello\ufffd");
   },
 );

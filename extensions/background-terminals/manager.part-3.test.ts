@@ -3,8 +3,6 @@ import * as NodeAssert from "node:assert/strict";
 import NodeTest from "node:test";
 import { hostPlatform } from "../shared/host-runtime.ts";
 
-import { Effect } from "effect";
-
 import {
   cwd,
   nodeCmd,
@@ -13,22 +11,18 @@ import {
   settlement,
   withManager,
 } from "./manager.test-support.ts";
-import { MAX_RUNNING, TerminalManager } from "./src/manager.ts";
-import { createTerminalRuntime, runTool } from "./src/runtime.ts";
+import { createTerminalManager, MAX_RUNNING } from "./src/manager.ts";
 
 await NodeTest(
   "kill preserves a natural exit observed before the signal point",
   { skip: hostPlatform === "win32" },
   async () => {
-    await withManager(async (manager, runtime) => {
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: `node -e "setInterval(()=>{},1e3)" & echo "child:$!"; exit 0`,
-          title: "natural-race",
-          cwd,
-        }),
-      );
+    await withManager(async (manager) => {
+      const snap = await manager.start({
+        command: `node -e "setInterval(()=>{},1e3)" & echo "child:$!"; exit 0`,
+        title: "natural-race",
+        cwd,
+      });
 
       NodeAssert.ok(
         await pollUntil(() =>
@@ -47,7 +41,7 @@ await NodeTest(
       NodeAssert.ok(await pollUntil(() => processGone(pid)));
       NodeAssert.equal(manager.view.get(snap.id)?.status, "running");
 
-      const [result] = await runTool(runtime, manager.kill([snap.id]));
+      const [result] = await manager.kill([snap.id]);
       NodeAssert.ok(result);
       NodeAssert.equal(result.wasRunning, true);
       NodeAssert.equal(result.killed, false);
@@ -61,43 +55,33 @@ await NodeTest(
 await NodeTest(
   "concurrency cap rejects an extra start; a failed command releases its slot",
   async () => {
-    await withManager(async (manager, runtime) => {
-      const spawns = await runTool(
-        runtime,
-        Effect.forEach(
-          Array.from({ length: MAX_RUNNING }, (_, n) => n),
-          (n) =>
-            manager.start({
-              command: nodeCmd("setInterval(() => {}, 1000)"),
-              title: `filler-${n}`,
-              cwd,
-            }),
-          { concurrency: "unbounded" },
+    await withManager(async (manager) => {
+      const spawns = await Promise.all(
+        Array.from({ length: MAX_RUNNING }, (_, n) =>
+          manager.start({
+            command: nodeCmd("setInterval(() => {}, 1000)"),
+            title: `filler-${n}`,
+            cwd,
+          }),
         ),
       );
 
       NodeAssert.equal(spawns.length, MAX_RUNNING);
       await NodeAssert.rejects(
-        runTool(
-          runtime,
-          manager.start({ command: "true", title: "extra", cwd }),
-        ),
+        manager.start({ command: "true", title: "extra", cwd }),
         new RegExp(`Max ${MAX_RUNNING} background terminals`),
       );
 
       // Free one slot; the shell reports a failed command and releases it.
       const firstSpawn = spawns[0];
       NodeAssert.ok(firstSpawn);
-      await runTool(runtime, manager.kill([firstSpawn.id]));
+      await manager.kill([firstSpawn.id]);
 
-      const bogus = await runTool(
-        runtime,
-        manager.start({
-          command: "definitely-not-a-real-binary-12345",
-          title: "bogus",
-          cwd,
-        }),
-      );
+      const bogus = await manager.start({
+        command: "definitely-not-a-real-binary-12345",
+        title: "bogus",
+        cwd,
+      });
 
       const { snap: settled } = await settlement(manager, bogus.id);
       NodeAssert.equal(settled.status, "failed");
@@ -105,14 +89,11 @@ await NodeTest(
       NodeAssert.ok(settled.stderr.text.length > 0);
 
       // The settled bogus entry does not occupy a running slot.
-      const again = await runTool(
-        runtime,
-        manager.start({
-          command: nodeCmd("setInterval(() => {}, 1000)"),
-          title: "refill",
-          cwd,
-        }),
-      );
+      const again = await manager.start({
+        command: nodeCmd("setInterval(() => {}, 1000)"),
+        title: "refill",
+        cwd,
+      });
 
       NodeAssert.equal(again.status, "running");
     });
@@ -122,21 +103,18 @@ await NodeTest(
 await NodeTest(
   "UI requestKill settles as killed and notifies once",
   async () => {
-    await withManager(async (manager, runtime) => {
+    await withManager(async (manager) => {
       const settled: Array<{ id: string; status: string }> = [];
 
       manager.view.setOnSettled((snap) =>
         settled.push({ id: snap.id, status: snap.status }),
       );
 
-      const snap = await runTool(
-        runtime,
-        manager.start({
-          command: nodeCmd("setInterval(() => {}, 1000)"),
-          title: "ui-kill",
-          cwd,
-        }),
-      );
+      const snap = await manager.start({
+        command: nodeCmd("setInterval(() => {}, 1000)"),
+        title: "ui-kill",
+        cwd,
+      });
 
       manager.view.requestKill(snap.id);
       const { snap: after } = await settlement(manager, snap.id);
@@ -149,25 +127,19 @@ await NodeTest(
 await NodeTest(
   "beginShutdown closes admission and returns every running terminal",
   async () => {
-    await withManager(async (manager, runtime) => {
-      const running = await runTool(
-        runtime,
-        manager.start({
-          command: nodeCmd("setInterval(() => {}, 1_000)"),
-          title: "shutdown admission",
-          cwd,
-        }),
-      );
+    await withManager(async (manager) => {
+      const running = await manager.start({
+        command: nodeCmd("setInterval(() => {}, 1_000)"),
+        title: "shutdown admission",
+        cwd,
+      });
 
       NodeAssert.deepEqual(
         manager.view.beginShutdown().map((snapshot) => snapshot.id),
         [running.id],
       );
       await NodeAssert.rejects(
-        runTool(
-          runtime,
-          manager.start({ command: "true", title: "too late", cwd }),
-        ),
+        manager.start({ command: "true", title: "too late", cwd }),
         /manager is shutting down/,
       );
     });
@@ -175,33 +147,29 @@ await NodeTest(
 );
 
 await NodeTest(
-  "runtime.dispose kills running processes; no settle hook fires after dispose",
+  "disposeAll kills running processes; no settle hook fires after dispose",
   async () => {
-    const runtime = createTerminalRuntime();
-    const manager = await runtime.runPromise(TerminalManager);
+    const manager = createTerminalManager();
     const settled: string[] = [];
     manager.view.setOnSettled((snap) => settled.push(snap.id));
 
-    const snap = await runTool(
-      runtime,
-      manager.start({
-        command: nodeCmd("setInterval(() => {}, 1000)"),
-        title: "disposed",
-        cwd,
-      }),
-    );
+    const snap = await manager.start({
+      command: nodeCmd("setInterval(() => {}, 1000)"),
+      title: "disposed",
+      cwd,
+    });
 
     const pid = snap.pid;
     NodeAssert.ok(pid);
 
-    await runtime.dispose();
+    await manager.disposeAll();
     NodeAssert.ok(await pollUntil(() => processGone(pid)), "process killed");
     // The disposed guard suppressed the hook.
     NodeAssert.deepEqual(settled, []);
-    // Either the disposed runtime or the manager's guard rejects a late start.
+    // The disposed manager guard rejects a late start.
     await NodeAssert.rejects(
-      runTool(runtime, manager.start({ command: "true", title: "late", cwd })),
-      /shutting down|disposed/,
+      manager.start({ command: "true", title: "late", cwd }),
+      /shutting down/,
     );
   },
 );

@@ -1,4 +1,3 @@
-import { Data } from "effect";
 import { Type, type Static } from "typebox";
 
 /**
@@ -23,7 +22,7 @@ export interface OutputView {
   /** Bytes dropped from the head of the in-memory view (0 = complete). */
   readonly truncatedBytes: number;
   /** On-disk full capture; always the complete stream when spilling works. */
-  readonly spillPath?: string;
+  readonly spillPath?: string | undefined;
 }
 
 export interface TerminalSnapshot {
@@ -170,18 +169,23 @@ export function formatExit(snap: TerminalSnapshot) {
 
 // --- Errors -------------------------------------------------------------------
 
-export class SpawnError extends Data.TaggedError("SpawnError")<{
-  readonly message: string;
-}> {}
+export class SpawnError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "SpawnError";
+  }
+}
 
-export class ConcurrencyLimitError extends Data.TaggedError(
-  "ConcurrencyLimitError",
-)<{
-  readonly message: string;
-}> {}
+export class ConcurrencyLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConcurrencyLimitError";
+  }
+}
 
-export class UnknownTerminalError extends Data.TaggedError(
-  "UnknownTerminalError",
-)<{
-  readonly message: string;
-}> {}
+export class UnknownTerminalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnknownTerminalError";
+  }
+}

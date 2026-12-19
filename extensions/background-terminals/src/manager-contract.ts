@@ -1,13 +1,7 @@
 import type * as NodeChildProcess from "node:child_process";
 import type * as NodeFS from "node:fs";
-import { Context, type Deferred, type Effect, type Scope } from "effect";
-import type {
-  ConcurrencyLimitError,
-  SpawnError,
-  TerminalSnapshot,
-  TerminalStatus,
-  UnknownTerminalError,
-} from "./domain.ts";
+import type { AbortableOptions, SignalDeferred } from "./async-control.ts";
+import type { TerminalSnapshot, TerminalStatus } from "./domain.ts";
 import type { OutputBuffer } from "./output.ts";
 
 export const MAX_RUNNING = 8;
@@ -54,10 +48,11 @@ export interface MutableSnapshot extends TerminalSnapshot {
 export interface Entry {
   snapshot: MutableSnapshot;
   child: NodeChildProcess.ChildProcess;
-  scope: Scope.Closeable;
-  stdoutBuf: OutputBuffer;
-  stderrBuf: OutputBuffer;
+  close(): Promise<void>;
+  stdoutBuf: OutputBuffer<string | Buffer>;
+  stderrBuf: OutputBuffer<string | Buffer>;
   spillStreams: NodeFS.WriteStream[];
+  exitCleanupTimer?: ReturnType<typeof setTimeout> | undefined;
   processErrored: boolean;
   exited: boolean;
   stopRequestedBeforeExit: boolean;
@@ -65,7 +60,7 @@ export interface Entry {
   stdioCleanupIncomplete: boolean;
   settling: boolean;
   exitCleanupStarted: boolean;
-  settled: Deferred.Deferred<void>;
+  settled: SignalDeferred;
 }
 
 export interface StartOptions {
@@ -104,19 +99,14 @@ export interface TerminalReadModel {
 }
 
 export interface TerminalManagerService {
-  start(
-    options: StartOptions,
-  ): Effect.Effect<TerminalSnapshot, SpawnError | ConcurrencyLimitError>;
-  status(id: string): Effect.Effect<TerminalSnapshot, UnknownTerminalError>;
+  start(options: StartOptions): Promise<TerminalSnapshot>;
+  status(id: string): Promise<TerminalSnapshot>;
   /** Completes when the terminal settles: exit observed, or cleanup gave up. */
-  wait(id: string): Effect.Effect<TerminalSnapshot, UnknownTerminalError>;
-  kill(ids: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<KillResult>>;
-  readonly list: Effect.Effect<ReadonlyArray<TerminalSnapshot>>;
-  readonly disposeAll: Effect.Effect<void>;
+  wait(id: string, abort?: AbortableOptions): Promise<TerminalSnapshot>;
+  kill(
+    ids: ReadonlyArray<string>,
+    abort?: AbortableOptions,
+  ): Promise<ReadonlyArray<KillResult>>;
+  disposeAll(): Promise<void>;
   readonly view: TerminalReadModel;
 }
-
-export class TerminalManager extends Context.Service<
-  TerminalManager,
-  TerminalManagerService
->()("background-terminals/TerminalManager") {}

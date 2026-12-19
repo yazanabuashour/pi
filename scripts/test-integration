@@ -24,42 +24,65 @@ prefix="$(dirname "$(dirname "$package")")"
 
 # The installed root uses the source lock's layout, not a consumer's hoisted tree.
 cmp "$ROOT/package-lock.json" "$package/package-lock.json"
-jq -e --slurpfile locked "$ROOT/package-lock.json" '
+read -r any_production_count required_production_count <<<"$(jq -r '
   def production($entries): .dev != true and .peer != true
     and (if .link == true then $entries[.resolved].dev != true else true end);
-  .packages as $installed | $locked[0].packages as $expected
-  | all($installed | to_entries[]; . as $entry
-      | $expected[$entry.key] as $source
-      | $source != null
-        and ([$entry.value.version, $entry.value.resolved, $entry.value.integrity]
-          == [$source.version, $source.resolved, $source.integrity]))
-    and all($expected | to_entries[]
-      | select(.key != "" and (.value | production($expected)
-          and .optional != true and .devOptional != true));
-      .key as $path | $installed | has($path))
-' "$package/node_modules/.package-lock.json" >/dev/null || {
-  printf 'Installed production dependencies differ from package-lock.json.\n' >&2
-  exit 1
-}
-installed_records="$(jq -r '.packages as $entries | .packages | to_entries[]
-  | [.key, (.value.version // "-"), (.value.dev == true or .value.peer == true
-    or (.value.link == true and $entries[.value.resolved].dev == true))] | @tsv' \
-  "$package/node_modules/.package-lock.json")"
-while IFS=$'\t' read -r path version development; do
-  if [[ $development == true ]]; then
-    [[ ! -e $package/$path ]] || {
-      printf 'Development dependency was installed: %s\n' "$path" >&2
-      exit 1
-    }
-    continue
-  fi
-  if ! jq -e --arg version "$version" '.version == $version' \
-    "$package/$path/package.json" >/dev/null; then
-    printf 'Installed dependency %s does not match locked version %s.\n' "$path" "$version" >&2
+  .packages as $expected
+  | [
+      ([$expected | to_entries[]
+        | select(.key != "" and (.value | production($expected)
+            and .devOptional != true))] | length),
+      ([$expected | to_entries[]
+        | select(.key != "" and (.value | production($expected)
+            and .optional != true and .devOptional != true))] | length)
+    ] | @tsv
+' "$ROOT/package-lock.json")"
+if [[ $any_production_count -eq 0 ]]; then
+  if [[ -e $package/node_modules || -L $package/node_modules ]]; then
+    printf 'Unexpected node_modules installed when source lock has zero production dependencies.\n' >&2
     exit 1
   fi
-done <<<"$installed_records"
-printf 'Installed production dependency versions and npm integrity records match the source lock.\n'
+  printf 'Source lock has zero production dependencies; installed package has no node_modules.\n'
+elif [[ $required_production_count -eq 0 && ! -e $package/node_modules && ! -L $package/node_modules ]]; then
+  printf 'Source lock has only optional production dependencies and none were installed on this platform.\n'
+else
+  jq -e --slurpfile locked "$ROOT/package-lock.json" '
+    def production($entries): .dev != true and .peer != true
+      and (if .link == true then $entries[.resolved].dev != true else true end);
+    .packages as $installed | $locked[0].packages as $expected
+    | all($installed | to_entries[]; . as $entry
+        | $expected[$entry.key] as $source
+        | $source != null
+          and ([$entry.value.version, $entry.value.resolved, $entry.value.integrity]
+            == [$source.version, $source.resolved, $source.integrity]))
+      and all($expected | to_entries[]
+        | select(.key != "" and (.value | production($expected)
+            and .optional != true and .devOptional != true));
+        .key as $path | $installed | has($path))
+  ' "$package/node_modules/.package-lock.json" >/dev/null || {
+    printf 'Installed production dependencies differ from package-lock.json.\n' >&2
+    exit 1
+  }
+  installed_records="$(jq -r '.packages as $entries | .packages | to_entries[]
+    | [.key, (.value.version // "-"), (.value.dev == true or .value.peer == true
+      or (.value.link == true and $entries[.value.resolved].dev == true))] | @tsv' \
+    "$package/node_modules/.package-lock.json")"
+  while IFS=$'\t' read -r path version development; do
+    if [[ $development == true ]]; then
+      [[ ! -e $package/$path ]] || {
+        printf 'Development dependency was installed: %s\n' "$path" >&2
+        exit 1
+      }
+      continue
+    fi
+    if ! jq -e --arg version "$version" '.version == $version' \
+      "$package/$path/package.json" >/dev/null; then
+      printf 'Installed dependency %s does not match locked version %s.\n' "$path" "$version" >&2
+      exit 1
+    fi
+  done <<<"$installed_records"
+  printf 'Installed production dependency versions and npm integrity records match the source lock.\n'
+fi
 
 if [[ $# -eq 3 ]]; then
   mkdir -- "$3"
