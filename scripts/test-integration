@@ -23,11 +23,11 @@ prefix="$(dirname "$(dirname "$package")")"
 }
 
 cmp "$ROOT/package-lock.json" "$package/package-lock.json"
-jq -e 'all(.packages | to_entries[]; .key == "" or .value.dev == true)' \
-  "$ROOT/package-lock.json" >/dev/null || {
+if ! jq -e 'all(.packages | to_entries[]; .key == "" or .value.dev == true)' \
+  "$ROOT/package-lock.json" >/dev/null; then
   printf 'Expected only development dependencies in the source lock.\n' >&2
   exit 1
-}
+fi
 if [[ -e $package/node_modules || -L $package/node_modules ]]; then
   printf 'Unexpected node_modules in the installed package.\n' >&2
   exit 1

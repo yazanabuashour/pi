@@ -30,12 +30,39 @@ jobs:
       - run: npm install -g npm@12.2.3
       - name: Install shell checkers on Linux
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes shellcheck shfmt jq
+        run: sudo apt-get update && sudo apt-get install --yes shellcheck jq
       - name: Install shell checkers on macOS
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: brew install shellcheck shfmt jq
+        run: brew install shellcheck jq
+      - name: Install pinned shfmt
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ runner.os }}" in
+            Linux)
+              asset=shfmt_v3.14.1_linux_amd64
+              sha256=76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf
+              check_cmd=(sha256sum --check -)
+              ;;
+            macOS)
+              asset=shfmt_v3.14.1_darwin_arm64
+              sha256=b7c872db63553ccffc7253aba3ed7d4885a27d83f1ba567b1138c6315a5847e5
+              check_cmd=(shasum -a 256 --check -)
+              ;;
+            *)
+              echo "Unsupported runner OS: ${{ runner.os }}" >&2
+              exit 1
+              ;;
+          esac
+          bin="$(mktemp -d)"
+          curl --fail --silent --show-error --location \
+            "https://github.com/mvdan/sh/releases/download/v3.14.1/$asset" \
+            --output "$bin/shfmt"
+          printf '%s  %s\n' "$sha256" "$bin/shfmt" | "${check_cmd[@]}"
+          chmod +x "$bin/shfmt"
+          echo "$bin" >> "$GITHUB_PATH"
       - run: npm ci --ignore-scripts --include=dev --legacy-peer-deps --no-audit --no-fund
       - run: npm run format:check
       - run: npm run check
