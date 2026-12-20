@@ -23,20 +23,20 @@ and type-checking policies below.
 For cancellation changes, verify pre-abort, mid-flight abort, ignored signals,
 and cleanup. Record evidence that work settled.
 
-### Development policies
+### Development policy
 
-Both policies are pinned by full commit archive URL in `devDependencies`:
+`@yazanabuashour/oxlint-config` is pinned by full commit archive URL from
+[typescript-lint-policy](https://github.com/yazanabuashour/typescript-lint-policy)
+in `devDependencies`:
 
-- `tsconfig.json` extends `@yazanabuashour/tsconfig/node-ts-source.json` from
-  [typescript-config-policy](https://github.com/yazanabuashour/typescript-config-policy),
+- `tsconfig.json` extends `@yazanabuashour/oxlint-config/tsconfig/node-ts-source.json`,
   adding local target, library, types, and source paths.
 - `oxlint.config.ts` extends the default export from
-  `@yazanabuashour/oxlint-config`
-  ([typescript-lint-policy](https://github.com/yazanabuashour/typescript-lint-policy)).
-  Only `extensions/background-terminals/src/manager-process.ts` reads the host
+  `@yazanabuashour/oxlint-config`. Only
+  `extensions/background-terminals/src/manager-process.ts` reads the host
   platform.
 
-To update a policy, change its pinned commit archive URL in `package.json`,
+To update the policy, change its pinned commit archive URL in `package.json`,
 match the exact Oxlint peer versions from `typescript-lint-policy`, regenerate
 `package-lock.json` with npm, and run the project gates.
 
