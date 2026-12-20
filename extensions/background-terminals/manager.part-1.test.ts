@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import NodeTest from "node:test";
-import { hostPlatform } from "../shared/host-runtime.ts";
+import { isWindows } from "./src/manager-process.ts";
 
 import {
   cwd,
@@ -53,7 +53,7 @@ await NodeTest(
         "out-line\n",
       );
 
-      if (hostPlatform !== "win32") {
+      if (!isWindows) {
         NodeAssert.equal(
           NodeFS.statSync(done.stdout.spillPath).mode & 0o777,
           0o600,
@@ -148,7 +148,7 @@ await NodeTest(
 
 await NodeTest(
   "a SIGTERM-resistant child is escalated to SIGKILL within the teardown bound",
-  { skip: hostPlatform === "win32" },
+  { skip: isWindows },
   async () => {
     await withManager(async (manager) => {
       const snap = await manager.start({

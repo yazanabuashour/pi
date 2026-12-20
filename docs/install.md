@@ -22,5 +22,6 @@ No package-owned orchestration helper or host patch is required.
 ## Update
 
 After [validation and required review](development.md), run `npm run install:local`
-and start a new session. Updates leave settings unchanged. Keep installation
-directories while processes use them. See [delivery behavior](architecture.md).
+and start a new session. Updates leave settings unchanged. The installer
+keeps the previous copy and [defers pruning](architecture.md#installation-isolation)
+while Pi is open.

@@ -1,7 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 
 import NodeTest from "node:test";
-import { hostPlatform } from "../shared/host-runtime.ts";
+import { isWindows } from "./src/manager-process.ts";
 
 import {
   cwd,
@@ -15,7 +15,7 @@ import { createTerminalManager, MAX_RUNNING } from "./src/manager.ts";
 
 await NodeTest(
   "kill preserves a natural exit observed before the signal point",
-  { skip: hostPlatform === "win32" },
+  { skip: isWindows },
   async () => {
     await withManager(async (manager) => {
       const snap = await manager.start({

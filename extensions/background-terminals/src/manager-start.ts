@@ -1,6 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
 import type * as NodeFS from "node:fs";
-import { hostPlatform } from "../../shared/host-runtime.ts";
 import { createDeferred } from "./async-control.ts";
 import {
   MAX_RUNNING,
@@ -12,7 +11,11 @@ import {
   type MutableSnapshot,
   type StartOptions,
 } from "./manager-contract.ts";
-import { shellInvocation, terminateChild } from "./manager-process.ts";
+import {
+  isWindows,
+  shellInvocation,
+  terminateChild,
+} from "./manager-process.ts";
 import { createSpill, flushSpillStreams } from "./manager-spill.ts";
 import {
   cancelExitCleanup,
@@ -53,7 +56,7 @@ function spawnChild(options: StartOptions) {
       cwd: options.cwd,
       env: options.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
-      detached: hostPlatform !== "win32",
+      detached: !isWindows,
     });
   } catch (error) {
     throw new SpawnError(boundedError(error), { cause: error });

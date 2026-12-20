@@ -17,8 +17,10 @@ models, credentials, sessions, trust, and browser profiles.
 
 Loading the checkout would expose unfinished edits to daily sessions. The
 installer creates a separate copy and replaces `current` atomically only after
-installation succeeds. It leaves settings and existing installation directories
-unchanged and does not reload sessions.
+installation succeeds. It preserves the previous target for rollback and leaves
+settings and running sessions alone. With `flock` and `pgrep` available, the
+installer serializes updates and prunes older copies only when it can confirm
+that neither `pi` nor `pi-rpc` is running for the user.
 
 ## Dependencies and updates
 

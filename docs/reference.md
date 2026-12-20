@@ -98,5 +98,4 @@ available; capture limits or write failures can prevent complete logs.
 | --- | --- |
 | `/ps` | Inspect background terminals and their retained output; interactive sessions offer a picker. |
 
-See the [development guide](development.md) for source-check policies and
-declaration repairs.
+See the [development guide](development.md) for source checks and installed package validation.

@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 
 import NodeTest from "node:test";
 import * as NodeTimersPromises from "node:timers/promises";
-import { hostPlatform } from "../shared/host-runtime.ts";
+import { isWindows } from "./src/manager-process.ts";
 
 import {
   cwd,
@@ -63,7 +63,7 @@ await NodeTest(
 
 await NodeTest(
   "kill terminates descendants that remain in the process group",
-  { skip: hostPlatform === "win32" },
+  { skip: isWindows },
   async () => {
     await withManager(async (manager) => {
       const sentinelDir = NodeFS.mkdtempSync(
@@ -122,7 +122,7 @@ await NodeTest(
 
 await NodeTest(
   "a shell exit with inherited pipes open settles naturally and reaps descendants",
-  { skip: hostPlatform === "win32" },
+  { skip: isWindows },
   async () => {
     await withManager(async (manager) => {
       const snap = await manager.start({

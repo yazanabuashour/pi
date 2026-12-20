@@ -3,31 +3,34 @@ import {
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
 import { Markdown, Text } from "@earendil-works/pi-tui";
-import {
-  isNumber,
-  isRuntimeRecord,
-  isString,
-} from "../../shared/runtime-values.ts";
+import { Type } from "typebox";
+import { Check } from "typebox/value";
+import { BackgroundTerminalDetailsSchema } from "./domain.ts";
 import { sanitizeOneLine, sanitizeText } from "./ui/output-view.ts";
 
-function detailString<Value>(details: Value, key: string) {
-  return isRuntimeRecord(details) && isString(details[key])
-    ? details[key]
-    : undefined;
-}
+const ResultDetails = Type.Partial(
+  Type.Pick(BackgroundTerminalDetailsSchema, [
+    "status",
+    "cleanupIncomplete",
+    "signal",
+    "exitCode",
+    "id",
+    "title",
+  ]),
+);
 
-function detailNumber<Value>(details: Value, key: string) {
-  return isRuntimeRecord(details) && isNumber(details[key])
-    ? details[key]
-    : undefined;
-}
+const TextContent = Type.String();
 
 export function registerResultRenderer(pi: ExtensionAPI) {
   pi.registerMessageRenderer(
     "background-terminal-result",
     (message, { expanded }, theme) => {
-      const status = detailString(message.details, "status");
-      const incomplete = detailString(message.details, "cleanupIncomplete");
+      const details = Check(ResultDetails, message.details)
+        ? message.details
+        : undefined;
+
+      const status = details?.status;
+      const incomplete = details?.cleanupIncomplete;
       const failed = status === "failed";
       const killed = status === "killed";
 
@@ -39,11 +42,8 @@ export function registerResultRenderer(pi: ExtensionAPI) {
             ? theme.fg("muted", "■")
             : theme.fg("success", "■");
 
-      const signal = sanitizeOneLine(
-        detailString(message.details, "signal") ?? "",
-      );
-
-      const exitCode = detailNumber(message.details, "exitCode");
+      const signal = sanitizeOneLine(details?.signal ?? "");
+      const exitCode = details?.exitCode;
 
       const how = incomplete
         ? `cleanup incomplete · ${status === "running" ? "exit unobserved" : signal || `exit ${exitCode ?? "?"}`}`
@@ -51,18 +51,18 @@ export function registerResultRenderer(pi: ExtensionAPI) {
           ? "killed"
           : signal || `exit ${exitCode ?? "?"}`;
 
-      const id = sanitizeOneLine(detailString(message.details, "id") ?? "?");
-
-      const title = sanitizeOneLine(
-        detailString(message.details, "title") ?? "",
-      );
+      const id = sanitizeOneLine(details?.id ?? "?");
+      const title = sanitizeOneLine(details?.title ?? "");
 
       const header =
         `${icon} ` +
         theme.fg("accent", theme.bold(`terminal ${id}`)) +
         theme.fg("muted", ` · ${title} · ${how}`);
 
-      const content = isString(message.content) ? message.content : "";
+      const content = Check(TextContent, message.content)
+        ? message.content
+        : "";
+
       const body = sanitizeText(content.split("\n").slice(1).join("\n").trim());
 
       if (expanded) {

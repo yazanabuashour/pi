@@ -1,9 +1,10 @@
 import * as NodeChildProcess from "node:child_process";
-import { hostPlatform } from "../../shared/host-runtime.ts";
 import { FORCE_KILL_AFTER_MS } from "./manager-contract.ts";
 
+export const isWindows = process.platform === "win32";
+
 export function shellInvocation(command: string) {
-  if (hostPlatform === "win32") {
+  if (isWindows) {
     return {
       shell: process.env["ComSpec"] ?? "cmd.exe",
       args: ["/d", "/s", "/c", command],
@@ -17,7 +18,7 @@ function killTree(
   child: NodeChildProcess.ChildProcess,
   signal: NodeJS.Signals,
 ) {
-  if (hostPlatform === "win32" && child.pid) {
+  if (isWindows && child.pid) {
     try {
       const killer = NodeChildProcess.spawn(
         "taskkill",
@@ -50,7 +51,7 @@ function killTree(
     }
   }
 
-  if (hostPlatform !== "win32" && child.pid) {
+  if (!isWindows && child.pid) {
     try {
       process.kill(-child.pid, signal);
 

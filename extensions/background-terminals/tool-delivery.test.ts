@@ -6,7 +6,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { BackgroundTerminalSession } from "./src/extension-session.ts";
 import { pollUntil, processGone } from "./manager.test-support.ts";
-import { hostPlatform } from "../shared/host-runtime.ts";
+import { isWindows } from "./src/manager-process.ts";
 import { registerTerminalTools } from "./src/tools.ts";
 import { startSignalHandler } from "./extension-session.test-support.ts";
 
@@ -61,7 +61,7 @@ async function killDeliveryFixture(test: NodeTest.TestContext) {
 for (const overlap of [false, true])
   await NodeTest(
     `aborted multi-kill ${overlap ? "preserves overlapping acknowledgement" : "recovers earlier completion"}`,
-    { skip: hostPlatform === "win32" },
+    { skip: isWindows },
     async (test) => {
       const { events, tools, sent, context, session, setIdle } =
         await killDeliveryFixture(test);
@@ -172,7 +172,7 @@ for (const overlap of [false, true])
 
 await NodeTest(
   "a status wait returns the settled result in place of the exit message",
-  { skip: hostPlatform === "win32" },
+  { skip: isWindows },
   async (test) => {
     const { events, tools, sent, context, session, setIdle } =
       await killDeliveryFixture(test);

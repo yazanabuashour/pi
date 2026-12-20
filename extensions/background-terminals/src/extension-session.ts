@@ -5,10 +5,6 @@ import type {
   ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import {
-  BackgroundDelivery,
-  registerCompletionFlush,
-} from "../../shared/completion-delivery.ts";
-import {
   backgroundTerminalDetails,
   type BackgroundTerminalDetailsV1,
   type TerminalSnapshot,
@@ -17,11 +13,7 @@ import {
   createTerminalManager,
   type TerminalManagerService,
 } from "./manager.ts";
-import {
-  buildTerminalResultMessage,
-  freezeCompletionSnapshot,
-} from "./prompt.ts";
-import { createDeferredResultDelivery } from "../../shared/result-delivery.ts";
+import { TerminalResults } from "./result-delivery.ts";
 import { clearRunningWidget, setRunningWidget } from "./widget.ts";
 import {
   disposeSessionManager,
@@ -50,17 +42,14 @@ export class BackgroundTerminalSession {
   private readonly startedLifecycleIds = new Set<string>();
   private readonly settledLifecycleIds = new Set<string>();
   private readonly rejectedLifecycleIds = new Set<string>();
-  private readonly resultDelivery =
-    createDeferredResultDelivery<TerminalSnapshot>((result) => result.id);
-  readonly consume = this.resultDelivery.consume;
+  private readonly results = new TerminalResults();
   private readonly pi: ExtensionAPI;
-  private readonly delivery: BackgroundDelivery;
 
   constructor(pi: ExtensionAPI) {
     this.pi = pi;
-    this.delivery = new BackgroundDelivery(pi);
     pi.on("session_start", (_event, context) => this.startSession(context));
-    registerCompletionFlush(pi, (wakeAgent) => this.flushResults(wakeAgent));
+    pi.on("turn_end", () => this.flushResults(false));
+    pi.on("agent_settled", () => this.flushResults(false));
     pi.on("session_shutdown", (event) => this.shutdown(event.reason));
   }
 
@@ -96,11 +85,17 @@ export class BackgroundTerminalSession {
   }
 
   recordStart(snapshot: TerminalSnapshot) {
-    return !this.closing && this.recordLifecycleSnapshot(snapshot, "started");
+    return (
+      !this.closing && this.recordLifecycle(this.details(snapshot, "started"))
+    );
+  }
+
+  consume(ids: readonly string[]) {
+    this.results.consume(ids);
   }
 
   holdResults(ids: ReadonlyArray<string>) {
-    return this.resultDelivery.hold(ids, () => {
+    return this.results.hold(ids, () => {
       if (!this.closing && this.sessionContext?.isIdle())
         this.flushResults(true);
     });
@@ -178,20 +173,16 @@ export class BackgroundTerminalSession {
     }
   }
 
-  private recordLifecycleSnapshot(
-    snapshot: TerminalSnapshot,
-    event: "started" | "settled" | "cleanup-incomplete",
-  ) {
-    if (!this.lifecycleSessionId || this.rejectedLifecycleIds.has(snapshot.id))
+  private recordLifecycle(details: BackgroundTerminalDetailsV1) {
+    const { id, event } = details;
+
+    if (!this.lifecycleSessionId || this.rejectedLifecycleIds.has(id))
       return false;
 
-    const entry = {
-      sessionId: this.lifecycleSessionId,
-      details: this.details(snapshot, event),
-    };
+    const entry = { sessionId: this.lifecycleSessionId, details };
 
-    if (event !== "started" && !this.startedLifecycleIds.has(snapshot.id)) {
-      this.pendingLifecycleEntries.set(`${snapshot.id}:${event}`, entry);
+    if (event !== "started" && !this.startedLifecycleIds.has(id)) {
+      this.pendingLifecycleEntries.set(`${id}:${event}`, entry);
 
       return true;
     }
@@ -201,21 +192,20 @@ export class BackgroundTerminalSession {
     if (event !== "started") return recorded;
 
     if (!recorded) {
-      this.rejectedLifecycleIds.add(snapshot.id);
+      this.rejectedLifecycleIds.add(id);
 
       for (const [key, pending] of this.pendingLifecycleEntries) {
-        if (pending.details.id === snapshot.id)
-          this.pendingLifecycleEntries.delete(key);
+        if (pending.details.id === id) this.pendingLifecycleEntries.delete(key);
       }
 
       return false;
     }
 
-    this.startedLifecycleIds.add(snapshot.id);
+    this.startedLifecycleIds.add(id);
     let complete = true;
 
     for (const pending of this.pendingLifecycleEntries.values()) {
-      if (pending.details.id === snapshot.id && !this.appendLifecycle(pending))
+      if (pending.details.id === id && !this.appendLifecycle(pending))
         complete = false;
     }
 
@@ -229,47 +219,22 @@ export class BackgroundTerminalSession {
     }
   }
 
-  private deliverResult(snapshot: TerminalSnapshot, wakeAgent: boolean) {
-    this.retrySettlements();
-
-    try {
-      this.delivery.completion(
-        {
-          customType: "background-terminal-result",
-          content: buildTerminalResultMessage(snapshot),
-          display: true,
-          details: this.details(
-            snapshot,
-            snapshot.status === "running" ? "cleanup-incomplete" : "settled",
-          ),
-        },
-        wakeAgent,
-      );
-
-      return true;
-    } catch (error) {
-      console.error("background-terminals: failed to deliver result", error);
-
-      return false;
-    }
-  }
-
   private flushResults(wakeAgent: boolean) {
-    for (const snapshot of this.resultDelivery.drain()) {
-      if (!this.deliverResult(snapshot, wakeAgent))
-        this.resultDelivery.defer(snapshot);
-    }
+    this.retrySettlements();
+    this.results.flush(this.pi, wakeAgent);
   }
 
   private onSettled(snapshot: TerminalSnapshot) {
-    this.recordLifecycleSnapshot(
+    const details = this.details(
       snapshot,
       snapshot.status === "running" ? "cleanup-incomplete" : "settled",
     );
 
+    this.recordLifecycle(details);
+
     if (this.closing) return;
 
-    this.resultDelivery.defer(freezeCompletionSnapshot(snapshot));
+    this.results.defer(snapshot, details);
 
     if (this.sessionContext?.isIdle()) this.flushResults(true);
   }
@@ -283,7 +248,7 @@ export class BackgroundTerminalSession {
 
     for (const initial of snapshots) {
       if (!this.startedLifecycleIds.has(initial.id))
-        this.recordLifecycleSnapshot(initial, "started");
+        this.recordLifecycle(this.details(initial, "started"));
 
       const snapshot = shutdownSnapshot(
         manager?.view.get(initial.id) ?? initial,
@@ -291,9 +256,11 @@ export class BackgroundTerminalSession {
       );
 
       if (snapshot.cleanupIncomplete) incomplete.push(snapshot.id);
-      this.recordLifecycleSnapshot(
-        snapshot,
-        snapshot.cleanupIncomplete ? "cleanup-incomplete" : "settled",
+      this.recordLifecycle(
+        this.details(
+          snapshot,
+          snapshot.cleanupIncomplete ? "cleanup-incomplete" : "settled",
+        ),
       );
     }
 
@@ -330,7 +297,7 @@ export class BackgroundTerminalSession {
   private async runShutdown(reason: string) {
     this.closing = true;
     this.shutdownReason = reason;
-    this.resultDelivery.clear();
+    this.results.clear();
     const manager = this.manager;
     this.manager = undefined;
     const snapshots = await stopSessionTerminals(manager);

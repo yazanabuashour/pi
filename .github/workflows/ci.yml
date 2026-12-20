@@ -46,14 +46,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=1.8.0
+          version="$(jq -r '.devDependencies["@earendil-works/pi-coding-agent"]' package.json)"
           destination="$RUNNER_TEMP/native-pi"
           mkdir -p "$destination"
           curl --fail --silent --show-error --location \
             "https://github.com/earendil-works/pi/releases/download/v$version/pi-linux-x64.tar.gz" \
             --output "$destination/pi-linux-x64.tar.gz"
           printf '%s  %s\n' \
-            acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0 \
+            9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82 \
             "$destination/pi-linux-x64.tar.gz" | sha256sum --check -
           tar -xzf "$destination/pi-linux-x64.tar.gz" -C "$destination"
           test "$("$destination/pi/pi" --version)" = "$version"

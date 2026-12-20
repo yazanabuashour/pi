@@ -21,11 +21,27 @@ if [[ -e $INSTALL_ROOT/current && ! -L $INSTALL_ROOT/current ]]; then
 fi
 
 temporary="$(mktemp -d)"
-trap 'rm -rf "$temporary"' EXIT
+cleanup() {
+  rm -rf -- "$temporary"
+  if [[ -n ${prefix:-} && ! $prefix -ef $INSTALL_ROOT/current ]]; then
+    rm -rf -- "$prefix"
+  fi
+}
+prefix=
+trap cleanup EXIT
 cd "$ROOT"
 npm pack --ignore-scripts --pack-destination "$temporary" >/dev/null
 
 mkdir -p "$INSTALL_ROOT"
+previous=
+if command -v flock >/dev/null && command -v pgrep >/dev/null; then
+  # Serialize creation through pruning so another candidate cannot be removed.
+  exec 9<"$INSTALL_ROOT"
+  flock 9
+  if [[ -d $INSTALL_ROOT/current ]]; then
+    previous="$(cd "$INSTALL_ROOT/current" && pwd -P)"
+  fi
+fi
 prefix="$(mktemp -d "$INSTALL_ROOT/install.XXXXXX")"
 package="$prefix/node_modules/yazan-pi-setup"
 mkdir -p "$package"
@@ -36,9 +52,23 @@ cp "$ROOT/package-lock.json" "$package/package-lock.json"
 npm ci --prefix "$package" --omit=dev --legacy-peer-deps --ignore-scripts \
   --no-audit --no-fund
 ln -s "$prefix" "$prefix/.current"
-# Replace the link atomically without removing resources used by running sessions.
+# Publish atomically before checking whether any earlier copies are in use.
 node -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' \
   "$prefix/.current" "$INSTALL_ROOT/current"
+prefix=
+
+if [[ -n $previous ]]; then
+  status=0
+  pgrep -x -u "$UID" 'pi(-rpc)?' >/dev/null || status=$?
+  if [[ $status == 1 ]]; then
+    for old in "$INSTALL_ROOT"/install.??????; do
+      [[ -d $old && ! -L $old && -f $old/node_modules/yazan-pi-setup/package.json ]] || continue
+      [[ $old -ef $INSTALL_ROOT/current || $old -ef $previous ]] || rm -rf -- "$old"
+    done
+  else
+    printf 'Keeping earlier installs because Pi may still be running.\n'
+  fi
+fi
 
 printf 'Personal Pi package installed at %s/current. Existing sessions were not reloaded.\n' "$INSTALL_ROOT"
 printf 'Settings were not changed. For first-time registration only, run:\n'

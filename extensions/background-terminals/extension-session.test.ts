@@ -66,9 +66,9 @@ for (const policy of ["automatic", "host"] as const)
       NodeAssert.ok(shutdown);
       await startSession({ reason: "startup" }, context);
 
-      const manager = session.getManager();
-
       const startAndSettle = async (title: string) => {
+        const manager = session.getManager();
+
         const snapshot = await manager.start({
           command: nodeCmd(""),
           title,
@@ -82,15 +82,31 @@ for (const policy of ["automatic", "host"] as const)
           ),
           true,
         );
+
+        return snapshot.id;
       };
 
-      await startAndSettle("active result");
+      const firstId = await startAndSettle("active result");
       NodeAssert.deepEqual(sent, []);
       await turnEnd({ reason: "turn-end" }, context);
       NodeAssert.deepEqual(sent, [{ deliverAs: "steer" }]);
 
       sent.length = 0;
-      await startAndSettle("settlement-race result");
+      const retired = session.holdResults([firstId]);
+      await shutdown({ reason: "reload" }, context);
+      await startSession({ reason: "startup" }, context);
+      const ids = [firstId];
+      const release = session.holdResults(ids);
+      ids.length = 0;
+      NodeAssert.equal(await startAndSettle("settlement-race result"), firstId);
+      retired();
+      await agentSettled({ reason: "agent-settled" }, context);
+      NodeAssert.deepEqual(
+        sent,
+        [],
+        "a retired hold cannot release a reused ID",
+      );
+      release();
       await agentSettled({ reason: "agent-settled" }, context);
       NodeAssert.deepEqual(sent, [{ deliverAs: "steer" }]);
 

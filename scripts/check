@@ -20,11 +20,35 @@ jq -e '
   | all(["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "typebox"][];
       . as $sdk
       | $package.peerDependencies[$sdk] == "*"
-        and $package.devDependencies[$sdk] != null
-        and ($package.dependencies | has($sdk) | not))
-  and (.dependencies | has("agent-browser") or has("pi-web-access") or has("pi-agent-browser-native") | not)
+        and $package.devDependencies[$sdk] != null)
+  and (.devDependencies["@earendil-works/pi-coding-agent"] as $version
+    | .devDependencies["@earendil-works/pi-ai"] == $version
+      and .devDependencies["@earendil-works/pi-tui"] == $version)
+  and (.dependencies | length == 0)
   and all(.pi.extensions[], .pi.skills[]; contains("node_modules/") | not)
 ' package.json >/dev/null
 
 git diff --check
 git diff --cached --check
+
+if [[ -n $(git ls-files --cached --others --exclude-standard -- '*.d.ts' '*.d.mts' '*.d.cts') ]]; then
+  printf 'Keep project types in checked .ts source files.\n' >&2
+  exit 1
+fi
+
+# A bad SDK call must still fail strict source checks.
+temporary="$(mktemp -d "$ROOT/runtime-probes/typecheck.XXXXXX")"
+trap 'rm -rf -- "$temporary"' EXIT
+cat >"$temporary/invalid.ts" <<'TS'
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+declare const pi: ExtensionAPI;
+pi.sendMessage({ customType: "probe", content: "", display: true }, { triggerTurn: null });
+TS
+if node_modules/.bin/tsc --noEmit >"$temporary/result" 2>&1; then
+  printf 'TypeScript accepted an invalid Pi call.\n' >&2
+  exit 1
+fi
+grep -q 'invalid.ts(.*error TS2322' "$temporary/result" || {
+  cat "$temporary/result" >&2
+  exit 1
+}

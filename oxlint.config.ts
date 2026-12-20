@@ -7,7 +7,7 @@ export default defineConfig({
     "project/no-global-process-runtime": [
       "error",
       {
-        allowFiles: ["extensions/shared/host-runtime.ts"],
+        allowFiles: ["extensions/background-terminals/src/manager-process.ts"],
       },
     ],
   },

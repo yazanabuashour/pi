@@ -18,7 +18,7 @@ npm pack --dry-run --ignore-scripts
 Keep `package.json`'s file allowlist explicit. Inspect the packed files for private
 or generated state and broken relative documentation links. Regenerate locks with
 npm; never edit them by hand. The checks enforce README length and the dependency
-and declaration policies below.
+and type-checking policies below.
 
 For cancellation changes, verify pre-abort, mid-flight abort, ignored signals,
 and cleanup. Record evidence that work settled.
@@ -33,43 +33,26 @@ Both policies are pinned by full commit archive URL in `devDependencies`:
 - `oxlint.config.ts` extends the default export from
   `@yazanabuashour/oxlint-config`
   ([typescript-lint-policy](https://github.com/yazanabuashour/typescript-lint-policy)).
-  It exempts `extensions/shared/host-runtime.ts` from
-  `project/no-global-process-runtime`.
+  Only `extensions/background-terminals/src/manager-process.ts` reads the host
+  platform.
 
 To update a policy, change its pinned commit archive URL in `package.json`,
 match the exact Oxlint peer versions from `typescript-lint-policy`, regenerate
 `package-lock.json` with npm, and run the project gates.
 
-`--legacy-peer-deps` skips peer installation, so declare the MCP SDK for
-GenAI's Node declarations as an explicit development dependency.
+### Check Pi compatibility
 
-### Maintain declaration repairs
+`npm run typecheck` checks the extension, tests, and probes against the published
+Pi types in strict NodeNext mode with Node globals. Keep project types in
+`.ts` files. The local `skipLibCheck` setting skips checking the internals of
+`.d.ts` files. `npm run check` verifies that TypeScript rejects an invalid
+`sendMessage` call in project source.
 
-`npm run typecheck` applies the version-checked patches under `patches/`, then
-checks source and dependency declarations with NodeNext and Node globals.
-Installation ignores lifecycle scripts; these repairs affect development
-declarations only, not native Pi or runtime JavaScript. They do not ship in the
-installed package or modify shared policies or third-party notices.
-
-| Package | Repair |
-| --- | --- |
-| `@earendil-works/pi-ai` | Add NodeNext JSON import attributes to generated model declarations. |
-| `@earendil-works/pi-coding-agent` | Derive the find tool's path module type from `path.posix`; Node 26 types no longer export `PlatformPath`. |
-| `@google/genai` | Import `HeadersInit` and `RequestInfo` from `undici-types` at the Node entry point. |
-| `@modelcontextprotocol/sdk` | Import `HeadersInit` in the transport declaration. |
-
-`scripts/patch-declarations` requires exact package versions and checks the complete
-patch set before applying it. A second run accepts only the fully applied set.
-Changed versions, incompatible source, and partial application fail; use a clean
-install before retrying. Preserve upstream line endings, including GenAI's CRLF.
-The repairs use `undici-types` with the Node type package, not browser globals.
-
-When updating an affected dependency, inspect the published declarations, remove
-repairs that upstream has fixed, and regenerate any remaining patches. Run the
-clean-install and source gates above. `npm run check` includes a negative control
-that requires an invalid `.d.ts` file to fail compilation. Keep `skipLibCheck`
-false; do not hide failures with browser globals or diagnostic suppressions.
-Native Pi supplies runtime SDKs; development dependencies serve source checks only.
+CI selects native Pi from the coding agent version in `package.json`. Update
+the Pi development kits together with the release archive checksum in CI.
+Match TypeBox to Pi's version. Check whether Pi still needs
+the scoped npm overrides with `npm audit --legacy-peer-deps`. Run the installed
+candidate gate against the target binary before deploying.
 
 ## Test the installed candidate
 
@@ -99,7 +82,7 @@ tool events, and lifecycle receipts. Pass a new directory as the optional third
 argument to select its location. CI publishes only the tested versions and source
 revision. Reproduce failures locally to inspect transcripts. The gate verifies:
 
-- Locked production dependencies, package discovery, and native SDK imports.
+- Zero production dependencies, package discovery, and native SDK imports.
 - `bg_start`, `bg_status`, `bg_list`, and `bg_kill` in provider input; a
   missing-tool negative control must fail before execution.
 - Absence of removed package tools, commands, and skills.

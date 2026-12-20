@@ -4,7 +4,7 @@ import NodeTest from "node:test";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import { TERMINAL_SHUTDOWN_TIMEOUT_MS } from "./src/manager.ts";
-import { hostPlatform } from "../shared/host-runtime.ts";
+import { isWindows } from "./src/manager-process.ts";
 
 import {
   cwd,
@@ -20,12 +20,11 @@ await NodeTest(
   async () => {
     await withManager(async (manager) => {
       const snap = await manager.start({
-        command:
-          hostPlatform === "win32"
-            ? nodeCmd("setInterval(() => {}, 1000)")
-            : `exec ${nodeCmd(
-                'process.on("SIGTERM", () => process.stdout.write("term\\n")); process.stdout.write("ready\\n"); setInterval(() => {}, 1000);',
-              )}`,
+        command: isWindows
+          ? nodeCmd("setInterval(() => {}, 1000)")
+          : `exec ${nodeCmd(
+              'process.on("SIGTERM", () => process.stdout.write("term\\n")); process.stdout.write("ready\\n"); setInterval(() => {}, 1000);',
+            )}`,
         title: "abort-race",
         cwd,
       });
@@ -33,7 +32,7 @@ await NodeTest(
       const pid = snap.pid;
       NodeAssert.ok(pid);
 
-      if (hostPlatform !== "win32") {
+      if (!isWindows) {
         NodeAssert.ok(
           await pollUntil(() =>
             (manager.view.get(snap.id)?.stdout.text ?? "").includes("ready"),
@@ -73,7 +72,7 @@ await NodeTest(
       const { snap: after } = await settlement(manager, snap.id);
       NodeAssert.equal(after.status, "killed");
 
-      if (hostPlatform !== "win32") NodeAssert.equal(after.signal, "SIGKILL");
+      if (!isWindows) NodeAssert.equal(after.signal, "SIGKILL");
       NodeAssert.ok(await pollUntil(() => processGone(pid)), "process is gone");
     });
   },
@@ -81,7 +80,7 @@ await NodeTest(
 
 await NodeTest(
   "normal exit after a stop request preserves its exit code",
-  { skip: hostPlatform === "win32" },
+  { skip: isWindows },
   async () => {
     await withManager(async (manager) => {
       for (const code of [0, 7]) {
