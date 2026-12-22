@@ -42,13 +42,13 @@ jobs:
           set -euo pipefail
           case "${{ runner.os }}" in
             Linux)
-              asset=shfmt_v3.14.1_linux_amd64
-              sha256=76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf
+              asset=shfmt_v3.15.0_linux_amd64
+              sha256=f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41
               check_cmd=(sha256sum --check -)
               ;;
             macOS)
-              asset=shfmt_v3.14.1_darwin_arm64
-              sha256=b7c872db63553ccffc7253aba3ed7d4885a27d83f1ba567b1138c6315a5847e5
+              asset=shfmt_v3.15.0_darwin_arm64
+              sha256=f47c095e05b61181986ae2043ff5025b6b7232ac194a75f519ab3f8e364653a9
               check_cmd=(shasum -a 256 --check -)
               ;;
             *)
@@ -58,7 +58,7 @@ jobs:
           esac
           bin="$(mktemp -d)"
           curl --fail --silent --show-error --location \
-            "https://github.com/mvdan/sh/releases/download/v3.14.1/$asset" \
+            "https://github.com/mvdan/sh/releases/download/v3.15.0/$asset" \
             --output "$bin/shfmt"
           printf '%s  %s\n' "$sha256" "$bin/shfmt" | "${check_cmd[@]}"
           chmod +x "$bin/shfmt"
