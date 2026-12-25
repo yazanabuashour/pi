@@ -1,27 +1,12 @@
 # pi
 
-Own Pi extensions, Pi-specific skills, and delivery. Instructions, skills,
-and helpers usable from any harness belong in
-[agents](https://github.com/yazanabuashour/agents), even if they call Pi.
-Do not manage user settings, models, credentials, sessions, trust, browser
-profiles, or upstream updates.
-
-- Follow [development gates and installation](docs/development.md) for every change.
-- Read installed Pi docs for changed APIs. Native Pi supplies runtime SDKs;
-  development dependencies serve source checks only.
-- Keep authored docs task-focused and concise. Preserve vendored material and
-  third-party notices.
-
-## Code contracts
-
-- Decode external values once with the existing schema library; derive types.
-  Trace contract changes through callers, storage, and wire formats. Keep
-  protocol quirks in adapters.
-- Own promises and resources until settlement on every exit. Owners create
-  cancellation. Preserve its reason, prevent stale writes, and observe work that
-  ignores abort. Use scoped resource ownership and `AbortSignal` for
-  cancellation at async boundaries.
-- Use typed failures for expected outcomes and defects for broken invariants.
-  Preserve cause and context; handle every variant. Distinguish acceptance from
-  completion. Catch only to recover, translate, add context, retry, or clean up.
-  Retry only known transient failures with abort-aware waits.
+- Keep only Pi-dependent resources here. Anything usable from another harness
+  belongs in [agents](https://github.com/yazanabuashour/agents), even if it calls
+  Pi. Leave user settings, credentials, and sessions
+  [with their owners](docs/architecture.md).
+- Follow the [checks and installation steps](docs/development.md). Packaging,
+  loader, and process-lifecycle changes also need its installed-candidate gate.
+- Native Pi supplies the runtime SDKs; read the installed Pi docs before using a
+  changed API.
+- A stop request is not an exit. Keep observing work that ignores abort, and
+  report incomplete cleanup separately from settlement.
